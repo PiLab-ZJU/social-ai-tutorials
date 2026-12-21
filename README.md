@@ -6,9 +6,10 @@
 
 ### 1. Social Survey Simulation
 
-使用大语言模型模拟社会调查回答，并与真实调查数据进行比较。
+使用我们在 PyPI 发布的 Python 工具包 [AlignSurvey](https://pypi.org/project/alignsurvey/) 模拟社会调查回答，比较模型与真人在个人选择和群体分布上的差异。
 
 - [本仓库目录](./social-survey-simulation/)
+- [讲座 PDF](./social-survey-simulation/slides/20261128社会模拟.pdf)
 - [工作坊代码与数据](./social-survey-simulation/workshop_llm_simulation/20261128workshop/)
 
 ### 2. AI for Social Science
