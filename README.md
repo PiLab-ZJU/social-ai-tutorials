@@ -1,10 +1,11 @@
 <p align="center">
-  <img src="./assets/wordmark.svg" width="650" alt="Social AI Tutorials · PiLab-ZJU">
+  <a href="https://pilab-zju.github.io/social-ai-tutorials/"><img src="./assets/wordmark.svg" width="650" alt="Social AI Tutorials · PiLab-ZJU"></a>
 </p>
 
 <p align="center">面向社会科学研究者、教师和学生的 AI 实践教程</p>
 
 <p align="center">
+  <strong><a href="https://pilab-zju.github.io/social-ai-tutorials/">在线教程</a></strong> ·
   <a href="https://github.com/PiLab-ZJU">PiLab-ZJU</a> ·
   <a href="./social-survey-simulation/">课程指南</a> ·
   <a href="https://pypi.org/project/alignsurvey/">AlignSurvey on PyPI</a>
