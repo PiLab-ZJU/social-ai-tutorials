@@ -7,8 +7,6 @@
 <p align="center">
   <a href="https://github.com/PiLab-ZJU">PiLab-ZJU</a> ·
   <a href="./social-survey-simulation/">课程指南</a> ·
-  <a href="./social-survey-simulation/slides/20261128社会模拟.pdf">讲座 PDF</a> ·
-  <a href="./social-survey-simulation/workshop_llm_simulation/20261128workshop/">工作坊代码与数据</a> ·
   <a href="https://pypi.org/project/alignsurvey/">AlignSurvey on PyPI</a>
 </p>
 
