@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>02 · 直接调用模型 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/02_直接调用模型.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 02 课</div>
+<h1>直接调用模型</h1>
+<p><strong>本节问题</strong>　给同一位受访者一道新题，模型第一次会怎么答？</p>
+<p><strong>运行准备</strong>　先完成第 1 课。先用本地 Qwen 或 API 演示一道题。使用本地 Qwen 时，本节末尾还会保存第 06 课需要的整卷 Zero-shot 基线。</p>
+
+<p>从本节 notebook 所在目录启动。课堂数据在上一级，生成的结果统一放在“分课结果”中。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<p>读入第 1 课整理的两份记录。固定一位训练中出现过的受访者，追踪其留出的幸福感题。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>train = pd.read_json(out / &#x27;训练记录.json&#x27;, dtype=False)
+test = pd.read_json(out / &#x27;测试输入.json&#x27;, dtype=False)
+case = test.query(&quot;测试类别 == &#x27;同一人 × 新题&#x27; and question_id == &#x27;d3b7&#x27;&quot;).iloc[0]
+print(case.respondent_id, case.question)</code></pre></details>
+<div class="output"><pre>P001 您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+</pre></div>
+<p>选择后端。本地使用课堂 Qwen；API 需要兼容 Chat Completions 的服务地址和模型 ID。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>BACKEND = &#x27;local&#x27;   # 或 &#x27;api&#x27;</code></pre></details>
+<p>首次使用本地模型时安装 PyTorch 和 Transformers。若内核提示重启，重启后从本节开头继续。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    %pip install &quot;torch&gt;=2.2&quot; &quot;transformers&gt;=4.45,&lt;5&quot;</code></pre></details>
+<p><code>LocalModel</code> 从课堂模型目录加载 Qwen。用 PyTorch 查看设备，保留最多 48 个新 token。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    import torch
+    from alignsurvey import LocalModel
+    device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+    model_path = str((root / &#x27;model&#x27;).resolve())
+    model = LocalModel(model_path, device=device, max_new_tokens=48)
+    print(&#x27;运行设备&#x27;, device)</code></pre></details>
+<div class="output"><pre>运行设备 mps
+</pre></div>
+<p><code>APIModel</code> 将提示词发往指定服务。密钥隐藏输入，无需密钥的服务直接回车。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>if BACKEND == &#x27;api&#x27;:
+    import os
+    from getpass import getpass
+    from alignsurvey import APIModel
+    url = input(&#x27;服务地址（含版本前缀）：&#x27;).strip()
+    name = input(&#x27;模型 ID：&#x27;).strip()
+    os.environ[&#x27;CLASS_API_KEY&#x27;] = getpass(&#x27;密钥：&#x27;)
+    model = APIModel(name, url, key_env=&#x27;CLASS_API_KEY&#x27;, max_tokens=48)</code></pre></details>
+<p>合并两个输入字段。后面的图和预测始终使用这一条提示。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>prompt = case.instruction + &#x27;\n\n&#x27; + case.input
+print(prompt)</code></pre></details>
+<div class="output"><pre>这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+A. 很不同意
+B. 不太同意
+C. 比较同意
+D. 非常同意
+E. 不好说
+
+请直接回答“字母. 选项文字”。
+</pre></div>
+<p><code>model.generate</code> 接收提示词，返回一段原始文字。先读原文，再核对选项。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>reply = model.generate(prompt)
+print(&#x27;模型原文&#x27;, repr(reply))
+display(pd.Series(case.options, name=&#x27;本题选项&#x27;).to_frame())</code></pre></details>
+<div class="output"><pre>模型原文 &#x27;D. 非常同意&#x27;
+</pre></div>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>本题选项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>1</th>
+<td>A. 很不同意</td>
+</tr>
+<tr>
+<th>2</th>
+<td>B. 不太同意</td>
+</tr>
+<tr>
+<th>3</th>
+<td>C. 比较同意</td>
+</tr>
+<tr>
+<th>4</th>
+<td>D. 非常同意</td>
+</tr>
+<tr>
+<th>-1</th>
+<td>E. 不好说</td>
+</tr>
+</tbody>
+</table></div>
+<p>现在揭晓真人回答。用受访者 ID 和题号定位原始记录。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>gold = pd.read_csv(root / &#x27;test.csv&#x27;, dtype=str)
+answer = gold.loc[gold[&#x27;受访者ID&#x27;].eq(case.respondent_id) &amp; gold[&#x27;题号&#x27;].eq(case.question_id)].iloc[0]
+print(&#x27;真人选择&#x27;, case.options[answer[&#x27;真人编码&#x27;]])</code></pre></details>
+<div class="output"><pre>真人选择 B. 不太同意
+</pre></div>
+<p><strong>读结果</strong>　模型与真人是否一致？把一次个案观察写成一句话。第 6 课会让你用三个测试组来检验这句判断。</p>
+
+<h2>保存换序试卷的 Zero-shot 基线</h2>
+<p>使用与 05B 相同的测试种子 2027，按第 01 课的记录顺序分别排列字母和内容。该试卷独立于 LoRA 训练轮次和学习率。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>import random
+from string import ascii_uppercase
+
+def shuffle_options(options, rng):
+    size = len(options)
+    letters = rng.sample(ascii_uppercase[:size], size)
+    codes = rng.sample(list(options), size)
+    return {code: f&quot;{letter}. {options[code].split(&#x27;. &#x27;, 1)[1]}&quot;
+            for letter, code in zip(letters, codes)}</code></pre></details>
+<p>将新选项放回原提示。受访者背景、题干、答题要求都与 05B 相同。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>def make_prompt(row, options):
+    original = &#x27;\n&#x27; + &#x27;\n&#x27;.join(row[&#x27;options&#x27;].values()) + &#x27;\n&#x27;
+    before, after = row[&#x27;input&#x27;].split(original)
+    body = before + &#x27;\n&#x27; + &#x27;\n&#x27;.join(options.values()) + &#x27;\n&#x27; + after
+    return row[&#x27;instruction&#x27;] + &#x27;\n\n&#x27; + body</code></pre></details>
+<details><summary>查看代码 · 12</summary><pre><code>rows = json.loads((out / &#x27;测试输入.json&#x27;).read_text(encoding=&#x27;utf-8&#x27;))
+rng = random.Random(2027)
+exam_rows = []
+for row in rows:
+    options = shuffle_options(row[&#x27;options&#x27;], rng)
+    exam_rows.append((row[&#x27;respondent_id&#x27;], row[&#x27;question_id&#x27;], make_prompt(row, options)))
+match = [&#x27;受访者ID&#x27;, &#x27;题号&#x27;, &#x27;prompt&#x27;]
+exam = pd.DataFrame(exam_rows, columns=match)</code></pre></details>
+<p>在固定目录读取本地 Qwen 已保存的原文。按人、题和完整提示匹配；提示完全相同就复用。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>cache = out / &#x27;Zero-shot基线&#x27; / &#x27;本地Qwen_双随机试卷.csv&#x27;
+baseline = exam.assign(原文=pd.NA)
+if cache.exists():
+    saved = pd.read_csv(cache, dtype=str, keep_default_na=False)
+    baseline = exam.merge(saved, on=match, how=&#x27;left&#x27;, validate=&#x27;one_to_one&#x27;)
+missing = baseline[&#x27;原文&#x27;].isna()
+print(&#x27;已保存&#x27;, len(baseline) - int(missing.sum()), &#x27;｜ 尚缺&#x27;, int(missing.sum()))</code></pre></details>
+<div class="output"><pre>已保存 120 ｜ 尚缺 0
+</pre></div>
+<p>本地模式只补齐缺少的预测，再整份保存。API 模式可完成前面的一题演示。</p>
+
+<details><summary>查看代码 · 14</summary><pre><code>if BACKEND == &#x27;local&#x27; and missing.any():
+    baseline.loc[missing, &#x27;原文&#x27;] = [model.generate(p) for p in baseline.loc[missing, &#x27;prompt&#x27;]]
+    cache.parent.mkdir(exist_ok=True)
+    from tempfile import NamedTemporaryFile
+    with NamedTemporaryFile(dir=cache.parent, suffix=&#x27;.tmp&#x27;, mode=&#x27;w&#x27;, encoding=&#x27;utf-8&#x27;,
+                            newline=&#x27;&#x27;, delete=False) as temp:
+        baseline.to_csv(temp, index=False)
+    Path(temp.name).replace(cache)
+print(&#x27;本地基线文件&#x27;, cache)</code></pre></details>
+<div class="output"><pre>本地基线文件 ../分课结果/Zero-shot基线/本地Qwen_双随机试卷.csv
+</pre></div>
+<div class="pager"><a href="01.html">← 上一课 01</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="03.html">下一课 03 →</a></div>
+</article></main>
+</body></html>

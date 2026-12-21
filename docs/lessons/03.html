@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>03 · 模型内部原理 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/03_模型内部原理.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 03 课</div>
+<h1>模型内部原理</h1>
+<p><strong>本节问题</strong>　从刚才那段问卷文字到一个选项，中间经过了什么？</p>
+<p><strong>运行准备</strong>　先完成第 1 课，使用本地 model/。本节用同一条留出题观察真实的 Qwen 内部数值。</p>
+
+<p>从本节 notebook 所在目录启动。课堂数据在上一级，生成的结果统一放在“分课结果”中。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<p>读入第 1 课整理的两份记录。固定一位训练中出现过的受访者，追踪其留出的幸福感题。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>train = pd.read_json(out / &#x27;训练记录.json&#x27;, dtype=False)
+test = pd.read_json(out / &#x27;测试输入.json&#x27;, dtype=False)
+case = test.query(&quot;测试类别 == &#x27;同一人 × 新题&#x27; and question_id == &#x27;d3b7&#x27;&quot;).iloc[0]
+print(case.respondent_id, case.question)</code></pre></details>
+<div class="output"><pre>P001 您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+</pre></div>
+<p>本节观察本地 Qwen 的权重和内部数值。第 2、4 课也可以使用 API。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>BACKEND = &#x27;local&#x27;</code></pre></details>
+<p>首次使用本地模型时安装 PyTorch 和 Transformers。若内核提示重启，重启后从本节开头继续。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    %pip install &quot;torch&gt;=2.2&quot; &quot;transformers&gt;=4.45,&lt;5&quot;</code></pre></details>
+<p><code>LocalModel</code> 从课堂模型目录加载 Qwen。用 PyTorch 查看设备，保留最多 48 个新 token。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    import torch
+    from alignsurvey import LocalModel
+    device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+    model_path = str((root / &#x27;model&#x27;).resolve())
+    model = LocalModel(model_path, device=device, max_new_tokens=48)
+    print(&#x27;运行设备&#x27;, device)</code></pre></details>
+<div class="output"><pre>运行设备 mps
+</pre></div>
+<h2>先看 Qwen 的结构</h2>
+<p><code>LocalModel.net</code> 是实际加载的模型。运行下面一行，在结构树里找三个名字：<code>embed_tokens</code> 把 token ID 变成向量，<code>layers</code> 让每个位置逐层读入上文，<code>lm_head</code> 把最后一个位置的表示转换为下一 token 的词表分数。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>print(model.net)</code></pre></details>
+<div class="output"><pre>Qwen2ForCausalLM(
+  (model): Qwen2Model(
+    (embed_tokens): Embedding(151936, 896)
+    (layers): ModuleList(
+      (0-23): 24 x Qwen2DecoderLayer(
+        (self_attn): Qwen2Attention(
+          (q_proj): Linear(in_features=896, out_features=896, bias=True)
+          (k_proj): Linear(in_features=896, out_features=128, bias=True)
+          (v_proj): Linear(in_features=896, out_features=128, bias=True)
+          (o_proj): Linear(in_features=896, out_features=896, bias=False)
+        )
+        (mlp): Qwen2MLP(
+          (gate_proj): Linear(in_features=896, out_features=4864, bias=False)
+          (up_proj): Linear(in_features=896, out_features=4864, bias=False)
+          (down_proj): Linear(in_features=4864, out_features=896, bias=False)
+          (act_fn): SiLU()
+        )
+        (input_layernorm): Qwen2RMSNorm((896,), eps=1e-06)
+        (post_attention_layernorm): Qwen2RMSNorm((896,), eps=1e-06)
+      )
+    )
+    (norm): Qwen2RMSNorm((896,), eps=1e-06)
+    (rotary_emb): Qwen2RotaryEmbedding()
+  )
+  (lm_head): Linear(in_features=896, out_features=151936, bias=False)
+)
+</pre></div>
+<p><strong>这棵树有多深？</strong>　<code>model.net.config</code> 保存当前模型的架构参数。对照结构树读下面的数字：层数是同一条问卷经过多少次解码层，向量维数是每个位置在层间传递多少个数。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>cfg = model.net.config
+print(&#x27;模型类&#x27;, type(model.net).__name__)
+print(&#x27;解码层数&#x27;, cfg.num_hidden_layers, &#x27;｜ 向量维数&#x27;, cfg.hidden_size)
+print(&#x27;查询头数&#x27;, cfg.num_attention_heads, &#x27;｜ 键值头数&#x27;, cfg.num_key_value_heads)</code></pre></details>
+<div class="output"><pre>模型类 Qwen2ForCausalLM
+解码层数 24 ｜ 向量维数 896
+查询头数 14 ｜ 键值头数 2
+</pre></div>
+<p><strong>放大第一层。</strong>　<code>layers[0]</code> 是第一个解码层。先找 <code>self_attn</code> 下的 <code>q_proj</code>、<code>k_proj</code>、<code>v_proj</code>：在预测回答的位置，查询（Q）与前文各位置的键（K）匹配，决定怎样汇总它们的值（V）。再找 <code>mlp</code>：它对每个位置汇总后的表示分别做非线性变换。第 5 课的 LoRA 就加在这里看到的 Q、V 投影上。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>print(model.net.base_model.layers[0])</code></pre></details>
+<div class="output"><pre>Qwen2DecoderLayer(
+  (self_attn): Qwen2Attention(
+    (q_proj): Linear(in_features=896, out_features=896, bias=True)
+    (k_proj): Linear(in_features=896, out_features=128, bias=True)
+    (v_proj): Linear(in_features=896, out_features=128, bias=True)
+    (o_proj): Linear(in_features=896, out_features=896, bias=False)
+  )
+  (mlp): Qwen2MLP(
+    (gate_proj): Linear(in_features=896, out_features=4864, bias=False)
+    (up_proj): Linear(in_features=896, out_features=4864, bias=False)
+    (down_proj): Linear(in_features=4864, out_features=896, bias=False)
+    (act_fn): SiLU()
+  )
+  (input_layernorm): Qwen2RMSNorm((896,), eps=1e-06)
+  (post_attention_layernorm): Qwen2RMSNorm((896,), eps=1e-06)
+)
+</pre></div>
+<h2>跟着一道幸福感题走一遍</h2>
+<p>接下来用同一条问卷，依次查看输入 token、词向量、不同深度的表示，以及输出层给各个候选 token 的概率。</p>
+
+<p>合并两个输入字段。后面的图和预测始终使用这一条提示。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>prompt = case.instruction + &#x27;\n\n&#x27; + case.input
+print(prompt)</code></pre></details>
+<div class="output"><pre>这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+A. 很不同意
+B. 不太同意
+C. 比较同意
+D. 非常同意
+E. 不好说
+
+请直接回答“字母. 选项文字”。
+</pre></div>
+<p><strong>文字 → ID。</strong> <code>LocalModel.prefix</code> 加入聊天模板和助手起始标记。另用分词器对题干做局部展示，直接按原文位置读取中文。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>tok = model.tokenizer
+ids = torch.tensor([model.prefix(prompt)], device=device)
+encoded = tok(case.question, add_special_tokens=False, return_offsets_mapping=True)
+pieces = [case.question[a:b] for a, b in encoded[&#x27;offset_mapping&#x27;]]
+display(pd.DataFrame({&#x27;题干片段&#x27;: pieces, &#x27;token ID&#x27;: encoded[&#x27;input_ids&#x27;]}).head(8))
+print(&#x27;完整消息的 token 数&#x27;, ids.shape[1])</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>题干片段</th>
+<th>token ID</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>0</th>
+<td>您</td>
+<td>87026</td>
+</tr>
+<tr>
+<th>1</th>
+<td>在</td>
+<td>18493</td>
+</tr>
+<tr>
+<th>2</th>
+<td>多</td>
+<td>42140</td>
+</tr>
+<tr>
+<th>3</th>
+<td>大</td>
+<td>26288</td>
+</tr>
+<tr>
+<th>4</th>
+<td>程度</td>
+<td>100069</td>
+</tr>
+<tr>
+<th>5</th>
+<td>上</td>
+<td>17447</td>
+</tr>
+<tr>
+<th>6</th>
+<td>同意</td>
+<td>101185</td>
+</tr>
+<tr>
+<th>7</th>
+<td>这句话</td>
+<td>106599</td>
+</tr>
+</tbody>
+</table></div>
+<div class="output"><pre>完整消息的 token 数 177
+</pre></div>
+<p><strong>ID → embedding。</strong> <code>get_input_embeddings</code> 将每个 ID 映射为向量。下图按上表次序展示前八个 token 的前 12 维。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>import matplotlib.pyplot as plt
+embedding = model.net.get_input_embeddings()
+part = torch.tensor(encoded[&#x27;input_ids&#x27;][:8], device=device)
+matrix = embedding(part).detach().float().cpu().numpy()[:, :12]
+bound = abs(matrix).max()
+plt.imshow(matrix, cmap=&#x27;RdBu_r&#x27;, vmin=-bound, vmax=bound, aspect=&#x27;auto&#x27;)
+plt.xlabel(&#x27;Embedding dimension&#x27;)
+plt.ylabel(&#x27;Token row&#x27;)
+plt.colorbar()
+plt.show()</code></pre></details>
+<div class="output"><img loading="lazy" src="03-11-0.png" alt="课堂实验输出图"></div>
+<p><strong>读结果</strong>　横向读一行，是同一个 token 的多个数值。某一列红色更深，不能单独解释为“这个人更幸福”。</p>
+
+<p><strong>向量 → 上下文表示。</strong> 最后一个位置可以利用前面的背景和问卷。固定这个位置，看它在输入层、中间层和最终层的同 12 个维度。</p>
+
+<details><summary>查看代码 · 12</summary><pre><code>with torch.inference_mode():
+    states = model.net.base_model(ids, output_hidden_states=True, use_cache=False).hidden_states
+    levels = [0, (len(states) - 1) // 2, len(states) - 1]
+    view = torch.stack([states[k][0, -1, :12] for k in levels]).float().cpu().numpy()
+bound = abs(view).max()
+plt.imshow(view, cmap=&#x27;RdBu_r&#x27;, vmin=-bound, vmax=bound, aspect=&#x27;auto&#x27;)
+plt.yticks(range(3), [&#x27;Input&#x27;, &#x27;Middle&#x27;, &#x27;Final&#x27;])
+plt.colorbar()
+plt.show()</code></pre></details>
+<div class="output"><img loading="lazy" src="03-12-0.png" alt="课堂实验输出图"></div>
+<p><strong>上下文 → 词表分数。</strong> 输出层把最后位置的向量投影为每个候选 token 的一个 logit。softmax 将这些分数转换为总和为 1 的概率。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>with torch.inference_mode():
+    logits = model.net.get_output_embeddings()(states[-1][0, -1]).float()
+    raw_probs = logits.softmax(dim=-1)
+print(&#x27;向量维数&#x27;, states[-1].shape[-1], &#x27;候选 token 数&#x27;, logits.numel())
+print(&#x27;概率之和&#x27;, raw_probs.sum().item())</code></pre></details>
+<div class="output"><pre>向量维数 896 候选 token 数 151936
+概率之和 1.000000238418579
+</pre></div>
+<p><strong>选一个，再接着选。</strong> <code>generate</code> 按课堂本地模型的生成设置处理分数，再取最高分。这里最多走五步，每一步都保留分数。</p>
+
+<details><summary>查看代码 · 14</summary><pre><code>with torch.inference_mode():
+    generation = model.net.generate(ids, attention_mask=torch.ones_like(ids),
+        do_sample=False, max_new_tokens=5, pad_token_id=tok.eos_token_id,
+        return_dict_in_generate=True, output_scores=True)
+new_ids = generation.sequences[0, ids.shape[1]:].tolist()
+prob = [s[0].float().softmax(-1).cpu() for s in generation.scores]</code></pre></details>
+<p>谁在第一步胜出？图中只画前五名，分母仍包含整个词表。再逐行读出模型写出的文字。</p>
+
+<details><summary>查看代码 · 15</summary><pre><code>top = prob[0].topk(5)
+labels = [repr(tok.decode([i])) for i in top.indices.tolist()]
+pd.Series(top.values.tolist(), index=labels).plot.barh(xlabel=&#x27;First-token probability&#x27;)
+plt.gca().invert_yaxis()
+plt.show()
+for k, i in enumerate(new_ids):
+    print(k + 1, f&#x27;{prob[k][i]:.2%}&#x27;, repr(tok.decode(new_ids[:k + 1], skip_special_tokens=True)))</code></pre></details>
+<div class="output"><img loading="lazy" src="03-15-0.png" alt="课堂实验输出图"></div>
+<div class="output"><pre>1 34.47% &#x27;D&#x27;
+2 65.84% &#x27;D.&#x27;
+3 92.21% &#x27;D. �&#x27;
+4 100.00% &#x27;D. �&#x27;
+5 99.98% &#x27;D. 非&#x27;
+</pre></div>
+<p>如果只看 A–E，分母会发生什么变化？对课堂 Qwen，每个裸字母恰好是一个 token。</p>
+
+<details><summary>查看代码 · 16</summary><pre><code>letters = [label[0] for label in case.options.values()]
+letter_ids = [tok.encode(x, add_special_tokens=False) for x in letters]
+assert all(len(x) == 1 for x in letter_ids)
+mass = pd.Series([prob[0][x[0]].item() for x in letter_ids], index=letters)
+display(pd.DataFrame({&#x27;首步全词表概率&#x27;: mass, &#x27;只在五项中归一化&#x27;: mass / mass.sum()}).style.format(&#x27;{:.2%}&#x27;))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th> </th>
+<th>首步全词表概率</th>
+<th>只在五项中归一化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>A</th>
+<td>10.07%</td>
+<td>10.72%</td>
+</tr>
+<tr>
+<th>B</th>
+<td>13.87%</td>
+<td>14.77%</td>
+</tr>
+<tr>
+<th>C</th>
+<td>28.08%</td>
+<td>29.90%</td>
+</tr>
+<tr>
+<th>D</th>
+<td>34.47%</td>
+<td>36.70%</td>
+</tr>
+<tr>
+<th>E</th>
+<td>7.43%</td>
+<td>7.91%</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读结果</strong>　模型也可能先输出空格再选 C。第一步直接输出 C 的概率、限选 A–E 时 C 的概率、调查中选择 C 的人数比例，是三个不同的量。</p>
+
+<div class="pager"><a href="02.html">← 上一课 02</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="04.html">下一课 04 →</a></div>
+</article></main>
+</body></html>

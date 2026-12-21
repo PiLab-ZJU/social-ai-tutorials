@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>04 · 比较四种提示 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/04_比较四种提示.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 04 课</div>
+<h1>比较四种提示</h1>
+<p><strong>本节问题</strong>　同一题、同一个人、同一模型，只改变参考信息，回答会变吗？</p>
+<p><strong>运行准备</strong>　先完成第 1 课。先比较一个人；末格可扩展到 120 条，用于比较提示方式。</p>
+
+<p>从本节 notebook 所在目录启动。课堂数据在上一级，生成的结果统一放在“分课结果”中。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<p>读入第 1 课整理的两份记录。固定一位训练中出现过的受访者，追踪其留出的幸福感题。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>train = pd.read_json(out / &#x27;训练记录.json&#x27;, dtype=False)
+test = pd.read_json(out / &#x27;测试输入.json&#x27;, dtype=False)
+case = test.query(&quot;测试类别 == &#x27;同一人 × 新题&#x27; and question_id == &#x27;d3b7&#x27;&quot;).iloc[0]
+print(case.respondent_id, case.question)</code></pre></details>
+<div class="output"><pre>P001 您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+</pre></div>
+<p>选择后端。本地使用课堂 Qwen；API 需要兼容 Chat Completions 的服务地址和模型 ID。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>BACKEND = &#x27;local&#x27;   # 或 &#x27;api&#x27;</code></pre></details>
+<p>首次使用本地模型时安装 PyTorch 和 Transformers。若内核提示重启，重启后从本节开头继续。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    %pip install &quot;torch&gt;=2.2&quot; &quot;transformers&gt;=4.45,&lt;5&quot;</code></pre></details>
+<p><code>LocalModel</code> 从课堂模型目录加载 Qwen。用 PyTorch 查看设备，保留最多 48 个新 token。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    import torch
+    from alignsurvey import LocalModel
+    device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+    model_path = str((root / &#x27;model&#x27;).resolve())
+    model = LocalModel(model_path, device=device, max_new_tokens=48)
+    print(&#x27;运行设备&#x27;, device)</code></pre></details>
+<div class="output"><pre>运行设备 mps
+</pre></div>
+<p><code>APIModel</code> 将提示词发往指定服务。密钥隐藏输入，无需密钥的服务直接回车。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>if BACKEND == &#x27;api&#x27;:
+    import os
+    from getpass import getpass
+    from alignsurvey import APIModel
+    url = input(&#x27;服务地址（含版本前缀）：&#x27;).strip()
+    name = input(&#x27;模型 ID：&#x27;).strip()
+    os.environ[&#x27;CLASS_API_KEY&#x27;] = getpass(&#x27;密钥：&#x27;)
+    model = APIModel(name, url, key_env=&#x27;CLASS_API_KEY&#x27;, max_tokens=48)</code></pre></details>
+<p><strong>Few-shot</strong> 给出往例。<code>Retriever</code> 对训练题干建索引，<code>search</code> 按字词匹配找最多三条真实旧答。先看幸福感题会找回哪些公平题。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>from alignsurvey import Retriever
+rows = train.to_dict(&#x27;records&#x27;)
+example_index = Retriever([{&#x27;id&#x27;: i, &#x27;text&#x27;: row[&#x27;question&#x27;]} for i, row in enumerate(rows)])
+hits = example_index.search(case.question, k=3)
+display(pd.DataFrame([rows[h[&#x27;id&#x27;]] for h in hits])[[&#x27;respondent_id&#x27;, &#x27;question&#x27;, &#x27;output&#x27;]])</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>respondent_id</th>
+<th>question</th>
+<th>output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>0</th>
+<td>P001</td>
+<td>您认为现在社会生活中，城乡之间的权利、待遇方面公平吗？</td>
+<td>C. 比较公平</td>
+</tr>
+<tr>
+<th>1</th>
+<td>P002</td>
+<td>您认为现在社会生活中，城乡之间的权利、待遇方面公平吗？</td>
+<td>A. 非常不公平</td>
+</tr>
+<tr>
+<th>2</th>
+<td>P003</td>
+<td>您认为现在社会生活中，城乡之间的权利、待遇方面公平吗？</td>
+<td>B. 不太公平</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>RAG</strong> 提供题意解释。资料库由三句课堂说明组成。检索的仍是同一道题，但放进提示的材料不同。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>notes = [&#x27;社会公平题询问某个领域的公平程度。&#x27;,
+         &#x27;幸福感题询问本人对“总的来说，我是一个幸福的人”的认同程度。&#x27;,
+         &#x27;未来五年的社会经济地位是个人预期在本地所处的层次。&#x27;]
+note_index = Retriever([{&#x27;id&#x27;: i, &#x27;text&#x27;: text} for i, text in enumerate(notes)])
+print(note_index.search(case.question, k=1))</code></pre></details>
+<div class="output"><pre>[{&#x27;id&#x27;: 1, &#x27;text&#x27;: &#x27;幸福感题询问本人对“总的来说，我是一个幸福的人”的认同程度。&#x27;}]
+</pre></div>
+<p><strong>本人旧答</strong> 按 ID 查找这个人自己的训练记录。新人查到的表为空，收到的提示与基础提示相同。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>def history(row):
+    past = train[train.respondent_id.eq(row.respondent_id)]
+    return &#x27;\n&#x27;.join(f&#x27;{q} {a}&#x27; for q, a in zip(past.question, past.output))
+
+print(history(case))</code></pre></details>
+<div class="output"><pre>您认为现在社会生活中，公民实际享有的政治权利方面公平吗？ D. 非常公平
+您认为现在社会生活中，司法与执法方面公平吗？ D. 非常公平
+您认为现在社会生活中，工作与就业机会方面公平吗？ B. 不太公平
+您认为现在社会生活中，财富及收入分配方面公平吗？ C. 比较公平
+您认为现在社会生活中，养老等社会保障待遇方面公平吗？ B. 不太公平
+您认为现在社会生活中，城乡之间的权利、待遇方面公平吗？ C. 比较公平
+</pre></div>
+<p>用同一个函数决定添加什么信息。<code>context</code> 分别查训练示范、课堂说明或本人旧答，Zero-shot 使用空字符串。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>def context(row, method):
+    if method == &#x27;Few-shot&#x27;:
+        hits = example_index.search(row.question, k=3)
+        return &#x27;\n\n&#x27;.join(rows[h[&#x27;id&#x27;]][&#x27;input&#x27;] + &#x27;\n回答：&#x27; + rows[h[&#x27;id&#x27;]][&#x27;output&#x27;] for h in hits)
+    if method == &#x27;RAG&#x27;:
+        return &#x27;\n&#x27;.join(h[&#x27;text&#x27;] for h in note_index.search(row.question, k=1))
+    if method == &#x27;本人旧答&#x27;:
+        return history(row)
+    return &#x27;&#x27;</code></pre></details>
+<p>固定个人背景、原题和选项。用 <code>generate</code> 对四个版本分别生成回答。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>methods = [&#x27;Zero-shot&#x27;, &#x27;Few-shot&#x27;, &#x27;RAG&#x27;, &#x27;本人旧答&#x27;]
+def ask(row, method):
+    extra = context(row, method)
+    parts = [row.instruction, &#x27;参考信息\n&#x27; + extra, row.input] if extra else [row.instruction, row.input]
+    return model.generate(&#x27;\n\n&#x27;.join(parts))
+
+case_answers = {method: ask(case, method) for method in methods}
+display(pd.Series(case_answers, name=&#x27;模型原文&#x27;).to_frame())</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>模型原文</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>Zero-shot</th>
+<td>D. 非常同意</td>
+</tr>
+<tr>
+<th>Few-shot</th>
+<td>E. 不好说</td>
+</tr>
+<tr>
+<th>RAG</th>
+<td>D. 非常同意</td>
+</tr>
+<tr>
+<th>本人旧答</th>
+<td>D.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读结果</strong>　先找出哪一种提示改变了答案，再读它新增的材料。检索到相似字词，并不代表命中的训练受访者与当前受访者背景相似。</p>
+
+<p>为每条预测保留匿名 ID、题号和模型原文。用这两个 ID 就能在评分时找到对应的真人回答。</p>
+
+<details><summary>查看代码 · 12</summary><pre><code>def result_row(row, method, raw):
+    return {&#x27;受访者ID&#x27;: row.respondent_id, &#x27;题号&#x27;: row.question_id,
+            &#x27;方法&#x27;: method, &#x27;模型&#x27;: model.name, &#x27;原文&#x27;: raw}</code></pre></details>
+<p><strong>整组比较。</strong> 运行本格会完成四种方法的 480 条测试；只讲个案时可停在上一格。每种方法独立保存。已完成的方法可从 methods 列表里去掉后续跑。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>folder = out / BACKEND
+folder.mkdir(exist_ok=True)
+for method in methods:
+    results = []
+    for row in test.itertuples(index=False):
+        same_case = (row.respondent_id, row.question_id) == (case.respondent_id, case.question_id)
+        raw = case_answers[method] if same_case else ask(row, method)
+        results.append(result_row(row, method, raw))
+    pd.DataFrame(results).to_csv(folder / f&#x27;{method}.csv&#x27;, index=False)
+    print(method, len(results))</code></pre></details>
+<div class="output"><pre>Zero-shot 120
+Few-shot 120
+RAG 120
+本人旧答 120
+</pre></div>
+<div class="pager"><a href="03.html">← 上一课 03</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="05.html">下一课 05 →</a></div>
+</article></main>
+</body></html>

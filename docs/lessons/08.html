@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>08 · 邻居带来一条招聘消息，我会改填哪一档？ | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/08_选做_社会网络交互.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 08 课</div>
+<h1>邻居带来一条招聘消息，我会改填哪一档？</h1>
+<p>第 7 课让 P001 独自阅读培训公告和招聘消息，判断自己未来五年的社会经济地位。这一课让 P001 直接问邻居：“学完了，咱们这里有单位招人吗？”请预测：同一位居民独自作答、听到一句普通回应、听到具体岗位消息，三次会不会选同一档？</p>
+
+<h2>1　先把问卷填好</h2>
+<p>沿用 CSS2021 两位受访者的画像。P001 是答题人，P004 扮演邻居。先让 P001 看自己的画像和免费培训情境，回答原题 d4c。邻里关系、培训和下文的招聘通知都是课堂假设。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+from html import escape
+from IPython.display import HTML, display
+import pandas as pd
+import torch
+from alignsurvey import LocalModel
+
+root = Path(&#x27;.&#x27;) if Path(&#x27;test.csv&#x27;).is_file() else Path(&#x27;..&#x27;)
+rows = pd.read_json(root / &#x27;分课结果&#x27; / &#x27;测试输入.json&#x27;, dtype=False)
+panel = rows.loc[rows.question_id.eq(&#x27;d4c&#x27;)].set_index(&#x27;respondent_id&#x27;)
+a, b = &#x27;P001&#x27;, &#x27;P004&#x27;
+question = panel.at[a, &#x27;question&#x27;]
+policy = &#x27;本地提供就业信息咨询，并免费提供职业技能培训。&#x27;
+options = panel.at[a, &#x27;options&#x27;]
+profiles = {pid: &#x27;，&#x27;.join(f&#x27;{k}：{v}&#x27; for k, v in panel.at[pid, &#x27;profile&#x27;].items()) for pid in (a, b)}
+display(pd.DataFrame([panel.at[pid, &#x27;profile&#x27;] for pid in (a, b)], index=[a, b]))
+print(question)
+print(&#x27;　&#x27;.join(options.values()))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>性别</th>
+<th>年龄</th>
+<th>教育程度</th>
+<th>婚姻状况</th>
+<th>家庭人口数</th>
+<th>居住社区类型</th>
+<th>城乡属性</th>
+<th>户口性质</th>
+<th>目前工作情况</th>
+<th>调查大区</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>P001</th>
+<td>女</td>
+<td>27</td>
+<td>初中</td>
+<td>初婚有配偶</td>
+<td>3</td>
+<td>农村</td>
+<td>城镇地区</td>
+<td>农业户口</td>
+<td>有工作</td>
+<td>西南</td>
+</tr>
+<tr>
+<th>P004</th>
+<td>女</td>
+<td>51</td>
+<td>大学专科</td>
+<td>初婚有配偶</td>
+<td>3</td>
+<td>普通商品房小区</td>
+<td>城镇地区</td>
+<td>非农业户口</td>
+<td>没有工作</td>
+<td>华东</td>
+</tr>
+</tbody>
+</table></div>
+<div class="output"><pre>未来五年，您本人的社会经济地位在本地大体会属于哪个层次？
+A. 上　B. 中上　C. 中　D. 中下　E. 下　F. 不好说
+</pre></div>
+<details><summary>查看代码 · 02</summary><pre><code>device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+model = LocalModel(str((root / &#x27;model&#x27;).resolve()), device=device, max_new_tokens=128)
+
+def choose_index(prompt, letters):
+    tokens = torch.tensor([model.prefix(prompt)], device=model.device)
+    ids = [model.tokenizer.encode(letter, add_special_tokens=False) for letter in letters]
+    assert all(len(seq) == 1 for seq in ids)
+    with torch.inference_mode():
+        scores = model.net(tokens).logits[0, -1, [seq[0] for seq in ids]]
+    return scores.argmax().item()
+
+def private_answer(pid, discussion=&#x27;&#x27;):
+    # 固定同一道题和六个选项，只更新此人已经看到的对话。
+    menu = list(options.values())
+    prompt = (f&#x27;请以这位受访者的身份填写社会调查。个人背景：{profiles[pid]}\n&#x27;
+              f&#x27;假设的就业服务：{policy}\n&#x27;)
+    if discussion:
+        prompt += f&#x27;你刚刚参与的讨论：\n{discussion}\n&#x27;
+    prompt += question + &#x27;\n&#x27; + &#x27;\n&#x27;.join(menu) + &#x27;\n请选择一项，只回答字母。&#x27;
+    return menu[choose_index(prompt, [item.split(&#x27;.&#x27;)[0] for item in menu])]
+
+before = private_answer(a)
+print(&#x27;P001 独立作答：&#x27;, before)</code></pre></details>
+<div class="output"><pre>P001 独立作答： C. 中
+</pre></div>
+<h2>2　小区里的一段对话</h2>
+<p>P001 最关心的是培训结束后能去哪儿工作。P004 手里有社区的两条消息，先根据对方问的问题选一条。普通回应组只听到寒暄；消息组还听到 P004 选中的原话。<strong>两个分支里的 P001 都有一次开口回应的机会</strong>，然后才私下填问卷。</p>
+<p>下面的开场、寒暄和消息卡由老师编写，邻居选择哪张卡、P001 怎样回应和最后选哪档由本地 Qwen 决定。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>opening = &#x27;我知道社区有免费培训。可学完了，咱们这里有单位招人吗？&#x27;
+ack = &#x27;我也看到了社区的免费培训通知。&#x27;
+cards = {
+    &#x27;A&#x27;: &#x27;我去问过了：社区和本地几家企业签了招工协议，上一期通过考核的人大多进了技术岗，工资和晋升机会都比原来好。你也有资格报。&#x27;,
+    &#x27;B&#x27;: &#x27;我去问过了：报名可以直接去社区服务站，工作日上午有人值班。&#x27;,
+}
+menu = &#x27;\n&#x27;.join(f&#x27;{key}. {line}&#x27; for key, line in cards.items())
+listener_question = (f&#x27;居民向你打听：“{opening}”\n哪条消息直接回答了对方的问题？&#x27;
+                     f&#x27;\n{menu}\n只回答选项字母。&#x27;)
+news = list(cards.values())[choose_index(listener_question, list(cards))]
+branches = {&#x27;普通回应&#x27;: ack, &#x27;多听到邻居的消息&#x27;: ack + news}
+transcripts = {}
+for label, reply in branches.items():
+    thinking = model.generate(
+        f&#x27;邻居说：“{reply}”\n你是一名有工作的居民，考虑参加培训换工作。听到这句话，你如何看待今后提高收入、改善自己在本地社会经济地位的机会？请用一句话回答。&#x27;
+    ).strip()
+    if not thinking:
+        raise ValueError(&#x27;P001 未作回应&#x27;)
+    turns = [(a, opening), (b, reply), (a, thinking)]
+    transcripts[label] = &#x27;\n&#x27;.join(f&#x27;{pid}：{line}&#x27; for pid, line in turns)
+    lines = &#x27;&lt;br&gt;&#x27;.join(f&#x27;&lt;b&gt;{pid}&lt;/b&gt;　{escape(line)}&#x27; for pid, line in turns)
+    display(HTML(f&#x27;&lt;h4&gt;{label}&lt;/h4&gt;&lt;p&gt;{lines}&lt;/p&gt;&#x27;))</code></pre></details>
+<div class="output"><pre>&lt;IPython.core.display.HTML object&gt;</pre></div>
+<div class="output"><pre>&lt;IPython.core.display.HTML object&gt;</pre></div>
+<h2>3　回到最初的那道题</h2>
+<p>先遮住结果，请学生预测 P001 会不会换档。两组使用相同的模型、画像、政策、问卷和发言顺序。唯一由实验者改变的是 P004 是否把选中的消息告诉 P001；P001 随后的发言和私下答卷都由模型自然产生。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>answers = {label: private_answer(a, transcript) for label, transcript in transcripts.items()}
+result = pd.Series({&#x27;独立作答&#x27;: before, **answers}, name=&#x27;P001 对自己未来五年本地社会经济地位的判断&#x27;)
+display(result.to_frame())</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>P001 对自己未来五年本地社会经济地位的判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>独立作答</th>
+<td>C. 中</td>
+</tr>
+<tr>
+<th>普通回应</th>
+<td>C. 中</td>
+</tr>
+<tr>
+<th>多听到邻居的消息</th>
+<td>B. 中上</td>
+</tr>
+</tbody>
+</table></div>
+<div class="pager"><a href="07.html">← 上一课 07</a><a href="../social-survey-simulation.html#lessons">全部课程</a></div>
+</article></main>
+</body></html>

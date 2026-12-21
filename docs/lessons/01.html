@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>01 · 数据处理 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/01_数据处理.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 01 课</div>
+<h1>数据处理</h1>
+<p><strong>本节问题</strong>　500 条训练记录和 120 条测试记录，怎样变成模型可以读取的问卷？</p>
+<p><strong>运行准备</strong>　先从这一课开始。后面的 notebook 会读取本课最后保存的两份 JSON。</p>
+
+<p>首次安装课堂 wheel 和数据分析工具。<code>%pip</code> 使用当前 notebook 的 Python 环境。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>%pip install --no-index &quot;../../../alignsurvey/dist/alignsurvey-0.3.0a5-py3-none-any.whl&quot;
+%pip install pandas numpy matplotlib</code></pre></details>
+<p>从本节 notebook 所在目录启动。课堂数据在上一级，生成的结果统一放在“分课结果”中。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<p>每行是一位受访者的一道题。<code>groupby</code> 数出每组有多少回答、多少人。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>train = pd.read_csv(root / &#x27;train.csv&#x27;, dtype=str, keep_default_na=False)
+test = pd.read_csv(root / &#x27;test.csv&#x27;, dtype=str, keep_default_na=False)
+print(&#x27;训练记录&#x27;, len(train), &#x27;测试记录&#x27;, len(test))
+display(test.groupby(&#x27;测试类别&#x27;).agg(回答数=(&#x27;题号&#x27;, &#x27;size&#x27;), 人数=(&#x27;受访者ID&#x27;, &#x27;nunique&#x27;)))</code></pre></details>
+<div class="output"><pre>训练记录 500 测试记录 120
+</pre></div>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>回答数</th>
+<th>人数</th>
+</tr>
+<tr>
+<th>测试类别</th>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>20</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>20</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>20</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读结果</strong>　每组 40 条、20 人。“新人 × 旧题”和“新人 × 新题”来自同一批新人。“同一人”指匿名 ID 在训练集中出现过。</p>
+
+<p>第一个人的画像包含十项背景。同一个人的多道题共用一份画像。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>fields = [&#x27;性别&#x27;, &#x27;年龄&#x27;, &#x27;教育程度&#x27;, &#x27;婚姻状况&#x27;, &#x27;家庭人口数&#x27;,
+          &#x27;居住社区类型&#x27;, &#x27;城乡属性&#x27;, &#x27;户口性质&#x27;, &#x27;目前工作情况&#x27;, &#x27;调查大区&#x27;]
+person = train.iloc[0]
+display(person[fields].rename(person[&#x27;受访者ID&#x27;]).to_frame())</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>P001</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>性别</th>
+<td>女</td>
+</tr>
+<tr>
+<th>年龄</th>
+<td>27</td>
+</tr>
+<tr>
+<th>教育程度</th>
+<td>初中</td>
+</tr>
+<tr>
+<th>婚姻状况</th>
+<td>初婚有配偶</td>
+</tr>
+<tr>
+<th>家庭人口数</th>
+<td>3</td>
+</tr>
+<tr>
+<th>居住社区类型</th>
+<td>农村</td>
+</tr>
+<tr>
+<th>城乡属性</th>
+<td>城镇地区</td>
+</tr>
+<tr>
+<th>户口性质</th>
+<td>农业户口</td>
+</tr>
+<tr>
+<th>目前工作情况</th>
+<td>有工作</td>
+</tr>
+<tr>
+<th>调查大区</th>
+<td>西南</td>
+</tr>
+</tbody>
+</table></div>
+<p>还原调查的完整问法。<code>question</code> 分别处理公平评价、幸福感和未来地位。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>def question(row):
+    title = row[&#x27;题项&#x27;]
+    if row[&#x27;题号&#x27;].startswith(&#x27;f3a_&#x27;):
+        return f&#x27;您认为现在社会生活中，{title}方面公平吗？&#x27;
+    if row[&#x27;题号&#x27;] == &#x27;d3b7&#x27;:
+        return f&#x27;您在多大程度上同意这句话：“{title}”？&#x27;
+    return title</code></pre></details>
+<p>用字母给选项编号，同时保留原调查编码。后面要用这张对应表来评分。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>from string import ascii_uppercase
+
+def options(row):
+    labels = json.loads(row[&#x27;选项JSON&#x27;])
+    return {k: f&#x27;{letter}. {v}&#x27; for letter, (k, v) in zip(ascii_uppercase, labels.items())}
+
+print(options(person))</code></pre></details>
+<div class="output"><pre>{&#x27;1&#x27;: &#x27;A. 非常不公平&#x27;, &#x27;2&#x27;: &#x27;B. 不太公平&#x27;, &#x27;3&#x27;: &#x27;C. 比较公平&#x27;, &#x27;4&#x27;: &#x27;D. 非常公平&#x27;, &#x27;-1&#x27;: &#x27;E. 不好说&#x27;}
+</pre></div>
+<p>把背景、题干、选项放入 <code>input</code>。匿名 ID 和题号只用于关联记录。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>instruction = &#x27;这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。&#x27;
+def make_record(row):
+    profile = {k: row[k] for k in fields}
+    background = &#x27;\n&#x27;.join(f&#x27;{k}：{v}&#x27; for k, v in profile.items())
+    choices = options(row)
+    body = &#x27;\n&#x27;.join([&#x27;您的个人背景&#x27;, background, &#x27;&#x27;, &#x27;调查问题&#x27;, question(row), *choices.values()])
+    return dict(respondent_id=row[&#x27;受访者ID&#x27;], question_id=row[&#x27;题号&#x27;], profile=profile,
+                question=question(row), options=choices, instruction=instruction,
+                input=body + &#x27;\n\n请直接回答“字母. 选项文字”。&#x27;)</code></pre></details>
+<p>训练记录另有 <code>output</code>，用于保存真人选择。测试记录只保留模型输入和测试类别。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>training = []
+for row in train.to_dict(&#x27;records&#x27;):
+    item = make_record(row)
+    item[&#x27;output&#x27;] = item[&#x27;options&#x27;][row[&#x27;真人编码&#x27;]]
+    training.append(item)
+testing = [dict(**make_record(row), 测试类别=row[&#x27;测试类别&#x27;]) for row in test.to_dict(&#x27;records&#x27;)]</code></pre></details>
+<p>先读一条训练记录的三个字段，再把记录存成 UTF-8 JSON。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>for field in [&#x27;instruction&#x27;, &#x27;input&#x27;, &#x27;output&#x27;]:
+    print(field, training[0][field], sep=&#x27;\n&#x27;, end=&#x27;\n\n&#x27;)
+for filename, rows in [(&#x27;训练记录.json&#x27;, training), (&#x27;测试输入.json&#x27;, testing)]:
+    (out / filename).write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding=&#x27;utf-8&#x27;)</code></pre></details>
+<div class="output"><pre>instruction
+这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+input
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您认为现在社会生活中，公民实际享有的政治权利方面公平吗？
+A. 非常不公平
+B. 不太公平
+C. 比较公平
+D. 非常公平
+E. 不好说
+
+请直接回答“字母. 选项文字”。
+
+output
+D. 非常公平
+
+</pre></div>
+<p><strong>读结果</strong>　真人选择在训练记录的 output 中。第 2 课将读取同一位受访者的幸福感测试题，只把 instruction 和 input 交给模型。</p>
+
+<div class="pager"><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="02.html">下一课 02 →</a></div>
+</article></main>
+</body></html>

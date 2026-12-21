@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>07 · 同一项免费培训，多读一条招聘消息，会改变我的未来地位预期吗？ | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/07_选做_从问卷到情境访谈.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 07 课</div>
+<h1>同一项免费培训，多读一条招聘消息，会改变我的未来地位预期吗？</h1>
+<p>社区已经提供免费职业技能培训。想象你在公告栏前读到两种版本：一份只告诉你培训免费，另一份多讲了一件事——上一期学员通过考核后，很多人进了工资更高的技术岗。<strong>看完第二份，你会把自己五年后的社会经济地位评高一档吗？</strong></p>
+<p>第 7 课让模拟受访者独自读公告、填问卷，再接受一次访谈。第 8 课由邻居把同一条招聘消息带入对话。招聘协议和往期学员的去向都是课堂设定。</p>
+
+<h2>1　谁在答，答什么题？</h2>
+<p>用 CSS2021 测试集的 P001 做课堂案例。先看画像和 d4c 原题，再看问卷允许选择哪些答案。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<details><summary>查看代码 · 02</summary><pre><code>test = pd.read_json(out / &#x27;测试输入.json&#x27;, dtype=False)
+panel = test.loc[test.question_id.eq(&#x27;d4c&#x27;)].copy()
+case = panel.loc[panel.respondent_id.eq(&#x27;P001&#x27;)].iloc[0]
+display(pd.Series(case.profile, name=&#x27;P001 画像&#x27;).to_frame().T)
+print(case.question)
+print(&#x27;　&#x27;.join(case.options.values()))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>性别</th>
+<th>年龄</th>
+<th>教育程度</th>
+<th>婚姻状况</th>
+<th>家庭人口数</th>
+<th>居住社区类型</th>
+<th>城乡属性</th>
+<th>户口性质</th>
+<th>目前工作情况</th>
+<th>调查大区</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>P001 画像</th>
+<td>女</td>
+<td>27</td>
+<td>初中</td>
+<td>初婚有配偶</td>
+<td>3</td>
+<td>农村</td>
+<td>城镇地区</td>
+<td>农业户口</td>
+<td>有工作</td>
+<td>西南</td>
+</tr>
+</tbody>
+</table></div>
+<div class="output"><pre>未来五年，您本人的社会经济地位在本地大体会属于哪个层次？
+A. 上　B. 中上　C. 中　D. 中下　E. 下　F. 不好说
+</pre></div>
+<p>选择后端。本地使用课堂 Qwen；API 需要兼容 Chat Completions 的服务地址和模型 ID。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>BACKEND = &#x27;local&#x27;   # 或 &#x27;api&#x27;</code></pre></details>
+<p>首次使用本地模型时安装 PyTorch 和 Transformers。若内核提示重启，重启后从本节开头继续。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    %pip install &quot;torch&gt;=2.2&quot; &quot;transformers&gt;=4.45,&lt;5&quot;</code></pre></details>
+<p><code>LocalModel</code> 从课堂模型目录加载 Qwen。用 PyTorch 查看设备，保留最多 128 个新 token。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    import torch
+    from alignsurvey import LocalModel
+    device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+    model_path = str((root / &#x27;model&#x27;).resolve())
+    model = LocalModel(model_path, device=device, max_new_tokens=128)
+    print(&#x27;运行设备&#x27;, device)</code></pre></details>
+<div class="output"><pre>运行设备 mps
+</pre></div>
+<p><code>APIModel</code> 将提示词发往指定服务。密钥隐藏输入，无需密钥的服务直接回车。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>if BACKEND == &#x27;api&#x27;:
+    import os
+    from getpass import getpass
+    from alignsurvey import APIModel
+    url = input(&#x27;服务地址（含版本前缀）：&#x27;).strip()
+    name = input(&#x27;模型 ID：&#x27;).strip()
+    os.environ[&#x27;CLASS_API_KEY&#x27;] = getpass(&#x27;密钥：&#x27;)
+    model = APIModel(name, url, key_env=&#x27;CLASS_API_KEY&#x27;, max_tokens=128)</code></pre></details>
+<h2>2　独自读公告，私下答原题</h2>
+<p>同一个人分别读两份公告，每次都从头作答。第二份保留第一份的全文，再增加招工协议、上一期去向和报名资格。两次都沿用原问卷六个选项。本地 Qwen 在六个选项字母中选分数最高的一项，与第 8 课的读数方式相同。API 后端按提示返回选项。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>policy = &#x27;本地提供就业信息咨询，并免费提供职业技能培训。&#x27;
+news = &#x27;社区和本地几家企业签了招工协议，上一期通过考核的人大多进了技术岗，工资和晋升机会都比原来好。你也有资格报。&#x27;
+notices = {&#x27;只读培训公告&#x27;: policy, &#x27;公告加招聘消息&#x27;: policy + news}
+
+def survey_answer(row, notice):
+    profile = &#x27;，&#x27;.join(f&#x27;{key}：{value}&#x27; for key, value in row.profile.items())
+    menu = list(row.options.values())
+    prompt = (f&#x27;请以这位受访者的身份填写社会调查。个人背景：{profile}\n&#x27;
+              f&#x27;假设的就业服务：{notice}\n&#x27; + row.question + &#x27;\n&#x27; +
+              &#x27;\n&#x27;.join(menu) + &#x27;\n请选择一项，只回答字母。&#x27;)
+    if BACKEND == &#x27;api&#x27;:
+        return model.generate(prompt).strip()
+    tokens = torch.tensor([model.prefix(prompt)], device=model.device)
+    ids = [model.tokenizer.encode(item.split(&#x27;.&#x27;)[0], add_special_tokens=False) for item in menu]
+    assert all(len(seq) == 1 for seq in ids)
+    with torch.inference_mode():
+        scores = model.net(tokens).logits[0, -1, [seq[0] for seq in ids]]
+    return menu[scores.argmax().item()]
+
+for label, notice in notices.items():
+    print(f&#x27;【{label}】{notice}&#x27;)</code></pre></details>
+<div class="output"><pre>【只读培训公告】本地提供就业信息咨询，并免费提供职业技能培训。
+【公告加招聘消息】本地提供就业信息咨询，并免费提供职业技能培训。社区和本地几家企业签了招工协议，上一期通过考核的人大多进了技术岗，工资和晋升机会都比原来好。你也有资格报。
+</pre></div>
+<p><strong>投屏停一停</strong>　如果你是 P001，你会换档吗？先说出一个理由，再揭示两次选择。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>answers = {label: survey_answer(case, notice) for label, notice in notices.items()}
+display(pd.Series(answers, name=f&#x27;{case.respondent_id} 的模型作答&#x27;).to_frame())</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>P001 的模型作答</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>只读培训公告</th>
+<td>C. 中</td>
+</tr>
+<tr>
+<th>公告加招聘消息</th>
+<td>B. 中上</td>
+</tr>
+</tbody>
+</table></div>
+<h2>3　访谈追问：上一期学员的机会，对你自己意味着什么？</h2>
+<p>让同一个模拟受访者看到第二份公告和自己的选择，再解释判断。第二问请他指出一个仍然未知的条件。读访谈时，把公告明确写出的事实和模型自己补充的推测区分开。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>profile = &#x27;，&#x27;.join(f&#x27;{key}：{value}&#x27; for key, value in case.profile.items())
+context = (f&#x27;你是 P001。你的背景：{profile}。你读到这份公告：“{notices[&quot;公告加招聘消息&quot;]}”&#x27;
+           f&#x27;你刚回答“{case.question}”，选的是“{answers[&quot;公告加招聘消息&quot;]}”。&#x27;)
+first_q = &#x27;公告中的哪一句让你对自己的就业前景有了这个判断？&#x27;
+reason = model.generate(f&#x27;{context}\n访谈员问：{first_q}\n请只用一句话，以“因为公告提到”开头。&#x27;).strip()
+second_q = &#x27;你说的是上一期学员。轮到你自己时，哪一步还不能保证？&#x27;
+uncertainty = model.generate(
+    f&#x27;{context}\n你刚才的理由：“{reason}”\n访谈员追问：{second_q}\n&#x27;
+    &#x27;请只说一件还不确定的事，以“我还不能确定自己能否”开头。&#x27;
+).strip()
+for q, reply in [(first_q, reason), (second_q, uncertainty)]:
+    print(f&#x27;访谈员：{q}\nP001：{reply}\n&#x27;)</code></pre></details>
+<div class="output"><pre>访谈员：公告中的哪一句让你对自己的就业前景有了这个判断？
+P001：因为公告提到社区和本地几家企业签了招工协议，上一期通过考核的人大多进了技术岗，工资和晋升机会都比原来好。
+
+访谈员：你说的是上一期学员。轮到你自己时，哪一步还不能保证？
+P001：我还不能确定自己能否胜任这份工作。
+
+</pre></div>
+<h2>4　把同样的两份公告给全部 40 份画像</h2>
+<p>保存每个人两次选择的原文和分数，按人配对。原题中的“下”至“上”记 1 至 5 分，“不好说”和未识别作答保留在原文中，不参与升降计算。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>def aliases(options):
+    lookup = {}
+    for code, option in options.items():
+        letter, text = option.split(&#x27;. &#x27;, 1)
+        for key in (code, option, letter, text):
+            lookup[key] = code
+    return lookup</code></pre></details>
+<details><summary>查看代码 · 11</summary><pre><code>import re
+from alignsurvey import Question
+def parse_answer(raw, options):
+    body = re.sub(r&#x27;^\s*```(?:json)?\s*(.*?)\s*```\s*$&#x27;, r&#x27;\1&#x27;, raw, flags=re.I | re.S).strip()
+    lookup = aliases(options)
+    status, value = Question(&#x27;score&#x27;, &#x27;选择&#x27;, lookup).parse(body)
+    if status != &#x27;valid&#x27;:
+        return None
+    extra = json.loads(body) if body.startswith(&#x27;{&#x27;) else {}
+    return lookup[value] if all(lookup.get(str(extra[k]).strip()) == lookup[value]
+                                for k in (&#x27;code&#x27;, &#x27;option_code&#x27;) if k in extra) else None</code></pre></details>
+<details><summary>查看代码 · 12</summary><pre><code>def level(raw, options):
+    code = parse_answer(raw, options)
+    if code in [&#x27;1&#x27;, &#x27;2&#x27;, &#x27;3&#x27;, &#x27;4&#x27;, &#x27;5&#x27;]:
+        return 6 - int(code)
+    return None</code></pre></details>
+<details><summary>查看代码 · 13</summary><pre><code>observations = []
+for row in panel.itertuples():
+    for label, notice in notices.items():
+        raw = answers[label] if row.respondent_id == case.respondent_id else survey_answer(row, notice)
+        observations.append({&#x27;受访者ID&#x27;: row.respondent_id, &#x27;材料&#x27;: label, &#x27;原文&#x27;: raw,
+                             &#x27;地位分数&#x27;: level(raw, row.options)})
+results = pd.DataFrame(observations)
+results.to_csv(out / f&#x27;{BACKEND}_招聘消息情境预测.csv&#x27;, index=False)
+paired = results.pivot(index=&#x27;受访者ID&#x27;, columns=&#x27;材料&#x27;, values=&#x27;地位分数&#x27;)
+change = (paired[&#x27;公告加招聘消息&#x27;] - paired[&#x27;只读培训公告&#x27;]).dropna()
+print(f&#x27;{len(paired)} 人中有 {len(change)} 对可评分。升档 {(change &gt; 0).sum()} 人，&#x27;
+      f&#x27;保持 {(change == 0).sum()} 人，降档 {(change &lt; 0).sum()} 人。&#x27;)
+if len(change):
+    print(f&#x27;平均档位差：{change.mean():+.2f}&#x27;)
+gold = pd.read_csv(root / &#x27;test.csv&#x27;, dtype=str)
+reference = gold.loc[gold[&#x27;题号&#x27;].eq(&#x27;d4c&#x27;)].set_index(&#x27;受访者ID&#x27;)[&#x27;真人回答&#x27;]
+display(results.pivot(index=&#x27;受访者ID&#x27;, columns=&#x27;材料&#x27;, values=&#x27;原文&#x27;)
+        .join(reference.rename(&#x27;真人原问卷（参照）&#x27;)).head())</code></pre></details>
+<div class="output"><pre>40 人中有 40 对可评分。升档 26 人，保持 14 人，降档 0 人。
+平均档位差：+1.02
+</pre></div>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>公告加招聘消息</th>
+<th>只读培训公告</th>
+<th>真人原问卷（参照）</th>
+</tr>
+<tr>
+<th>受访者ID</th>
+<th></th>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>P001</th>
+<td>B. 中上</td>
+<td>C. 中</td>
+<td>下</td>
+</tr>
+<tr>
+<th>P002</th>
+<td>C. 中</td>
+<td>C. 中</td>
+<td>下</td>
+</tr>
+<tr>
+<th>P004</th>
+<td>B. 中上</td>
+<td>C. 中</td>
+<td>中</td>
+</tr>
+<tr>
+<th>P005</th>
+<td>B. 中上</td>
+<td>C. 中</td>
+<td>中上</td>
+</tr>
+<tr>
+<th>P008</th>
+<td>B. 中上</td>
+<td>C. 中</td>
+<td>中</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>课堂收尾</strong>　P001 的访谈能解释自己的选项吗？全组里是否人人都作出了相同的调整？真人原问卷没有这两份公告，表中的换档描述的是模型面对假设材料时的反应。</p>
+
+<div class="pager"><a href="06.html">← 上一课 06</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="08.html">下一课 08 →</a></div>
+</article></main>
+</body></html>

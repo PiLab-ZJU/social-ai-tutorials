@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>05B · 课堂实验 · 独立打乱选项标签和内容 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/05B_LoRA选项换序对照.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 05B 课</div>
+<h1>课堂实验 · 独立打乱选项标签和内容</h1>
+<p>原模型对 120 条测试记录都选 C。当 C 可以出现在任意行时，模型会跟随字母、行号，还是答案内容？</p>
+<p>AlignSurvey 在定量语料中随机打乱选项标签和选项，以减轻位置偏差。本课将其实现为对每条记录分别抽取字母排列和内容排列，保留真人所选内容的原始问卷编码。<a href="https://arxiv.org/pdf/2511.07871#page=3">论文的数据处理部分</a></p>
+
+<p>读取第 01 课的训练记录与测试输入。旧模型沿用第 05 课已完成的小批次实验；本课每次运行使用独立的结果目录。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+from tempfile import mkdtemp
+import json, random
+import pandas as pd
+
+root = Path(&#x27;.&#x27;) if Path(&#x27;test.csv&#x27;).is_file() else Path(&#x27;..&#x27;)
+out = root / &#x27;分课结果&#x27;
+old_run = out / &#x27;lora-y1hc5r1a&#x27;
+run = Path(mkdtemp(prefix=&#x27;标签内容双随机-&#x27;, dir=out))
+print(run.resolve())</code></pre></details>
+<details><summary>查看代码 · 02</summary><pre><code>def read_records(name):
+    return json.loads((out / name).read_text(encoding=&#x27;utf-8&#x27;))
+
+train = read_records(&#x27;训练记录.json&#x27;)
+test = read_records(&#x27;测试输入.json&#x27;)
+print(&#x27;训练&#x27;, len(train), &#x27;测试&#x27;, len(test))</code></pre></details>
+<div class="output"><pre>训练 500 测试 120
+</pre></div>
+<h2>1　分别抽取字母顺序与内容顺序</h2>
+<p>第一个排列决定每一行显示哪个字母，第二个排列决定这一行显示哪个选项。字母 C 可以出现在任何一行。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>from string import ascii_uppercase</code></pre></details>
+<p>每条记录独立抽取两次排列。训练和测试采用同一规则，随机结果可以碰巧保留某个字母或某段内容的原位置。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>def shuffle_options(options, rng):
+    size = len(options)
+    letters = rng.sample(ascii_uppercase[:size], size)
+    codes = rng.sample(list(options), size)
+    return {code: f&quot;{letter}. {options[code].split(&#x27;. &#x27;, 1)[1]}&quot;
+            for letter, code in zip(letters, codes)}</code></pre></details>
+<p>用独立种子固定训练排列和测试排列。两种模型稍后共用同一份测试排列。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>train_rng, test_rng = random.Random(2026), random.Random(2027)
+train_maps = [shuffle_options(row[&#x27;options&#x27;], train_rng) for row in train]
+test_maps = [shuffle_options(row[&#x27;options&#x27;], test_rng) for row in test]</code></pre></details>
+<p>按模型看到的行序查看第一条记录。星号跟着真人所选的内容移动。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>def chosen_code(row):
+    return next(code for code, label in row[&#x27;options&#x27;].items() if label == row[&#x27;output&#x27;])
+
+example = train[0]
+def shown(options):
+    return [label + (&#x27; ★&#x27; if code == chosen_code(example) else &#x27;&#x27;)
+            for code, label in options.items()]
+
+display(pd.DataFrame({&#x27;原卷&#x27;: shown(example[&#x27;options&#x27;]), &#x27;新卷&#x27;: shown(train_maps[0])},
+                     index=range(1, len(example[&#x27;options&#x27;]) + 1)))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>原卷</th>
+<th>新卷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>1</th>
+<td>A. 非常不公平</td>
+<td>A. 不好说</td>
+</tr>
+<tr>
+<th>2</th>
+<td>B. 不太公平</td>
+<td>C. 非常公平 ★</td>
+</tr>
+<tr>
+<th>3</th>
+<td>C. 比较公平</td>
+<td>D. 比较公平</td>
+</tr>
+<tr>
+<th>4</th>
+<td>D. 非常公平 ★</td>
+<td>E. 不太公平</td>
+</tr>
+<tr>
+<th>5</th>
+<td>E. 不好说</td>
+<td>B. 非常不公平</td>
+</tr>
+</tbody>
+</table></div>
+<p>只替换提示中的选项列表。十项背景、题干、任务和答题格式逐字保留。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>def make_prompt(row, options):
+    original = &#x27;\n&#x27; + &#x27;\n&#x27;.join(row[&#x27;options&#x27;].values()) + &#x27;\n&#x27;
+    before, after = row[&#x27;input&#x27;].split(original)
+    body = before + &#x27;\n&#x27; + &#x27;\n&#x27;.join(options.values()) + &#x27;\n&#x27; + after
+    return row[&#x27;instruction&#x27;] + &#x27;\n\n&#x27; + body</code></pre></details>
+<p>每条旧答仍只训练一次。查看模型将读到的选项，以及真人答案现在对应的字母。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>samples = [{&#x27;prompt&#x27;: make_prompt(row, options), &#x27;target&#x27;: options[chosen_code(row)]}
+           for row, options in zip(train, train_maps)]
+print(samples[0][&#x27;prompt&#x27;])
+print(&#x27;训练目标：&#x27;, samples[0][&#x27;target&#x27;])</code></pre></details>
+<div class="output"><pre>这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您认为现在社会生活中，公民实际享有的政治权利方面公平吗？
+A. 不好说
+C. 非常公平
+D. 比较公平
+E. 不太公平
+B. 非常不公平
+
+请直接回答“字母. 选项文字”。
+训练目标： C. 非常公平
+</pre></div>
+<p>对比训练目标的字母分布。换序时答案文字不变，但同一个答案文字可以出现在不同位置。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>letter_counts = pd.DataFrame({
+    &#x27;原序&#x27;: pd.Series([r[&#x27;output&#x27;][0] for r in train]).value_counts(),
+    &#x27;换序&#x27;: pd.Series([s[&#x27;target&#x27;][0] for s in samples]).value_counts()})
+display(letter_counts.sort_index())</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>原序</th>
+<th>换序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>A</th>
+<td>22</td>
+<td>92</td>
+</tr>
+<tr>
+<th>B</th>
+<td>98</td>
+<td>88</td>
+</tr>
+<tr>
+<th>C</th>
+<td>248</td>
+<td>110</td>
+</tr>
+<tr>
+<th>D</th>
+<td>83</td>
+<td>109</td>
+</tr>
+<tr>
+<th>E</th>
+<td>49</td>
+<td>101</td>
+</tr>
+</tbody>
+</table></div>
+<h2>2　训练换序模型</h2>
+<p><code>Trainer.fit</code> 使用同一基础 Qwen 和 500 条训练旧答，每批 4 条，每轮更新 125 次。本次学习率为 0.0001，训练 2 轮，共更新 250 次。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>import torch
+from alignsurvey import Trainer
+base = str((root / &#x27;model&#x27;).resolve())
+device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+trainer = Trainer(base, rank=4, alpha=8, device=&#x27;cuda&#x27; if device == &#x27;cuda&#x27; else &#x27;cpu&#x27;)
+adapter = trainer.fit(samples, run / &#x27;adapter&#x27;, epochs=3, batch_size=4,
+                      shuffle=True, lr=0.0001, seed=42)
+print(adapter)</code></pre></details>
+<div class="output"><pre>../分课结果/标签内容双随机-9qdqo6o5/adapter
+</pre></div>
+<h3>训练损失随更新次数怎样变化？</h3>
+<p>从适配器的 <code>adapter.json</code> 读取训练时保存的 loss。每个点是一个批次中答案 token 的平均损失。可以直接打开下方已保存的图；在新内核中单独运行这两格，会读取最近完成的 05B 训练日志。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+
+root = Path(&#x27;.&#x27;) if Path(&#x27;test.csv&#x27;).is_file() else Path(&#x27;..&#x27;)
+logs = (root / &#x27;分课结果&#x27;).glob(&#x27;标签内容双随机-*/adapter/adapter.json&#x27;)
+log_file = Path(adapter) / &#x27;adapter.json&#x27; if &#x27;adapter&#x27; in globals() else max(logs, key=lambda p: p.stat().st_mtime)
+info = json.loads(log_file.read_text(encoding=&#x27;utf-8&#x27;))
+loss = pd.Series(info[&#x27;loss&#x27;], index=range(1, len(info[&#x27;loss&#x27;]) + 1))
+per_epoch = len(loss) // info[&#x27;epochs&#x27;]
+print(log_file.parents[1].name, &#x27;｜ 每轮更新次数&#x27;, per_epoch)</code></pre></details>
+<div class="output"><pre>标签内容双随机-9qdqo6o5 ｜ 每轮更新次数 125
+</pre></div>
+<p>浅线表示每批 loss，深线是最近 10 次更新的移动平均。竖虚线分隔训练轮次，图例列出每轮平均 loss。</p>
+
+<details><summary>查看代码 · 12</summary><pre><code>import matplotlib.pyplot as plt
+
+fig, ax = plt.subplots(figsize=(9, 3.6))
+ax.plot(loss, color=&#x27;#9dbbcc&#x27;, lw=1, label=&#x27;Batch loss&#x27;)
+ax.plot(loss.rolling(10, min_periods=1).mean(), color=&#x27;#12547b&#x27;, lw=2, label=&#x27;10-update mean&#x27;)
+for epoch in range(info[&#x27;epochs&#x27;]):
+    batch = loss.iloc[epoch * per_epoch : (epoch + 1) * per_epoch]
+    ax.hlines(batch.mean(), batch.index[0], batch.index[-1], color=&#x27;#a15024&#x27;, linestyles=&#x27;--&#x27;,
+              label=f&#x27;Epoch {epoch + 1} mean = {batch.mean():.3f}&#x27;)
+    if epoch:
+        ax.axvline(batch.index[0] - 0.5, color=&#x27;gray&#x27;, linestyle=&#x27;:&#x27;, lw=1)
+ax.set(xlabel=&#x27;Optimizer update&#x27;, ylabel=&#x27;Answer-token loss&#x27;, xlim=(0.5, len(loss) + 0.5))
+ax.legend(ncol=2, fontsize=9)
+fig.tight_layout()
+plt.show()</code></pre></details>
+<div class="output"><img loading="lazy" src="05B-12-0.png" alt="课堂实验输出图"></div>
+<h2>3　两种模型，各答原序和换序两份试卷</h2>
+<p>原模型答原卷的 120 条原文已封存。其余三种组合各生成 120 条，共新增 360 次回答。先保留原文和当次的编码对照表，再打开真人答案评分。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>original_maps = [row[&#x27;options&#x27;] for row in test]
+keys = [&#x27;受访者ID&#x27;, &#x27;题号&#x27;]
+
+def unpack(row, options, raw):
+    return {&#x27;受访者ID&#x27;: row[&#x27;respondent_id&#x27;], &#x27;题号&#x27;: row[&#x27;question_id&#x27;],
+            &#x27;原文&#x27;: raw, &#x27;选项映射&#x27;: json.dumps(options, ensure_ascii=False)}</code></pre></details>
+<p>把旧实验的原文按受访者 ID、题号与原序选项对齐。</p>
+
+<details><summary>查看代码 · 14</summary><pre><code>old_raw = pd.read_csv(old_run / &#x27;原序预测.csv&#x27;, dtype=str).set_index(keys)[&#x27;原文&#x27;]
+old_fixed = [unpack(r, r[&#x27;options&#x27;], old_raw.at[(r[&#x27;respondent_id&#x27;], r[&#x27;question_id&#x27;])])
+             for r in test]
+frames = [pd.DataFrame(old_fixed).assign(训练=&#x27;原序训练&#x27;, 测试=&#x27;原序&#x27;)]
+print(&#x27;复用预测&#x27;, len(old_fixed))</code></pre></details>
+<div class="output"><pre>复用预测 120
+</pre></div>
+<p><code>LocalModel</code> 加载指定适配器。<code>generate</code> 使用第 05 课相同的生成设置，对每条提示返回一条原文。</p>
+
+<details><summary>查看代码 · 15</summary><pre><code>import gc
+from alignsurvey import LocalModel
+
+def predict(model, maps, training, form):
+    rows = [unpack(row, options, model.generate(make_prompt(row, options)))
+            for row, options in zip(test, maps)]
+    frame = pd.DataFrame(rows).assign(训练=training, 测试=form)
+    frame.to_csv(run / f&#x27;{training}_{form}.csv&#x27;, index=False)
+    return frame</code></pre></details>
+<details><summary>查看代码 · 16</summary><pre><code>model = LocalModel(base, adapter=old_run / &#x27;adapter&#x27;, device=device, max_new_tokens=48)
+frames.append(predict(model, test_maps, &#x27;原序训练&#x27;, &#x27;换序&#x27;))
+del model
+gc.collect()</code></pre></details>
+<div class="output"><pre>52</pre></div>
+<details><summary>查看代码 · 17</summary><pre><code>model = LocalModel(base, adapter=adapter, device=device, max_new_tokens=48)
+frames.append(predict(model, original_maps, &#x27;换序训练&#x27;, &#x27;原序&#x27;))
+frames.append(predict(model, test_maps, &#x27;换序训练&#x27;, &#x27;换序&#x27;))
+del model
+gc.collect()</code></pre></details>
+<div class="output"><pre>12</pre></div>
+<h2>4　按答案内容计分，再看换序前后是否一致</h2>
+<p>沿用第 06 课的解析口径，按<strong>该条提示实际展示的选项</strong>把模型回答还原为问卷编码。原文中的字母与文字相互矛盾时，记为不可识别。</p>
+
+<details><summary>查看代码 · 18</summary><pre><code>def aliases(options):
+    lookup = {}
+    for code, option in options.items():
+        letter, text = option.split(&#x27;. &#x27;, 1)
+        for key in (code, option, letter, text):
+            lookup[key] = code
+    return lookup</code></pre></details>
+<p><code>Question.parse</code> 识别选项或 JSON 中的 answer。若还返回了原始编码，则检查两者是否指向同一选项。</p>
+
+<details><summary>查看代码 · 19</summary><pre><code>import re
+from alignsurvey import Question
+
+def decode(raw, options):
+    text = re.sub(r&#x27;^\s*```(?:json)?\s*(.*?)\s*```\s*$&#x27;, r&#x27;\1&#x27;, raw, flags=re.I | re.S).strip()
+    lookup = aliases(options)
+    status, value = Question(&#x27;score&#x27;, &#x27;选择&#x27;, lookup).parse(text)
+    if status == &#x27;valid&#x27;:
+        extra = json.loads(text) if text.startswith(&#x27;{&#x27;) else {}
+        if all(lookup.get(str(extra[k]).strip()) == lookup[value] for k in (&#x27;code&#x27;,&#x27;option_code&#x27;) if k in extra):
+            return lookup[value]</code></pre></details>
+<p>预测完成后，读取 test.csv 中的真人编码；保留不可识别的原文，并将它们计入全组正确率的分母。</p>
+
+<details><summary>查看代码 · 20</summary><pre><code>gold = pd.read_csv(root / &#x27;test.csv&#x27;, dtype=str)[keys + [&#x27;测试类别&#x27;, &#x27;真人编码&#x27;]]
+detail = pd.concat(frames, ignore_index=True).merge(gold, on=keys, validate=&#x27;many_to_one&#x27;)
+maps = detail[&#x27;选项映射&#x27;].map(json.loads)
+codes = [decode(raw, opts) for raw, opts in zip(detail[&#x27;原文&#x27;], maps)]
+detail[&#x27;预测编码&#x27;] = codes
+detail[&#x27;选项字母&#x27;] = [opts[c][0] if c is not None else None for c, opts in zip(codes, maps)]
+detail[&#x27;选项行号&#x27;] = [list(opts).index(c) + 1 if c is not None else None for c, opts in zip(codes, maps)]
+detail[&#x27;命中&#x27;] = detail[&#x27;预测编码&#x27;].eq(detail[&#x27;真人编码&#x27;])
+detail.to_csv(run / &#x27;评分明细.csv&#x27;, index=False)</code></pre></details>
+<p>横向比较同一种模型的两份试卷，纵向比较两种训练。再按原有的三组留出设计查看命中数。</p>
+
+<details><summary>查看代码 · 21</summary><pre><code>groups = detail.groupby([&#x27;训练&#x27;, &#x27;测试&#x27;, &#x27;测试类别&#x27;])
+scores = groups.agg(记录数=(&#x27;命中&#x27;, &#x27;size&#x27;), 有效数=(&#x27;预测编码&#x27;, &#x27;count&#x27;), 命中数=(&#x27;命中&#x27;, &#x27;sum&#x27;))
+scores[&#x27;全组正确率&#x27;] = scores[&#x27;命中数&#x27;] / scores[&#x27;记录数&#x27;]
+display(scores)
+scores.to_csv(run / &#x27;三组评分.csv&#x27;)</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+<th></th>
+<th>记录数</th>
+<th>有效数</th>
+<th>命中数</th>
+<th>全组正确率</th>
+</tr>
+<tr>
+<th>训练</th>
+<th>测试</th>
+<th>测试类别</th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th rowspan="6">原序训练</th>
+<th rowspan="3">原序</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>17</td>
+<td>0.425</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>19</td>
+<td>0.475</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>23</td>
+<td>0.575</td>
+</tr>
+<tr>
+<th rowspan="3">换序</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>39</td>
+<td>10</td>
+<td>0.250</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>12</td>
+<td>0.300</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>6</td>
+<td>0.150</td>
+</tr>
+<tr>
+<th rowspan="6">换序训练</th>
+<th rowspan="3">原序</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>17</td>
+<td>0.425</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>20</td>
+<td>0.500</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>23</td>
+<td>0.575</td>
+</tr>
+<tr>
+<th rowspan="3">换序</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>13</td>
+<td>0.325</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>15</td>
+<td>0.375</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>17</td>
+<td>0.425</td>
+</tr>
+</tbody>
+</table></div>
+<p>对同一人、同一题，分别比较两次选择的内容、字母和显示行号。只统计两次都能识别的配对。独立排列允许偶然重合。</p>
+
+<details><summary>查看代码 · 22</summary><pre><code>index = [&#x27;训练&#x27;, *keys]
+def paired_values(column):
+    return detail.pivot(index=index, columns=&#x27;测试&#x27;, values=column)
+
+content = paired_values(&#x27;预测编码&#x27;)
+paired = content.notna().all(axis=1)
+agreement = pd.DataFrame({&#x27;成对有效&#x27;: paired})
+for column, name in [(&#x27;预测编码&#x27;, &#x27;内容一致&#x27;), (&#x27;选项字母&#x27;, &#x27;字母一致&#x27;), (&#x27;选项行号&#x27;, &#x27;行号一致&#x27;)]:
+    answers = paired_values(column)
+    agreement[name] = answers[&#x27;原序&#x27;].eq(answers[&#x27;换序&#x27;])
+counts = agreement[paired].groupby(level=&#x27;训练&#x27;).sum().reindex(detail[&#x27;训练&#x27;].unique(), fill_value=0)
+display(counts.assign(内容一致率=counts[&#x27;内容一致&#x27;] / counts[&#x27;成对有效&#x27;].replace(0, float(&#x27;nan&#x27;))))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>成对有效</th>
+<th>内容一致</th>
+<th>字母一致</th>
+<th>行号一致</th>
+<th>内容一致率</th>
+</tr>
+<tr>
+<th>训练</th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>原序训练</th>
+<td>119</td>
+<td>35</td>
+<td>76</td>
+<td>25</td>
+<td>0.294118</td>
+</tr>
+<tr>
+<th>换序训练</th>
+<td>120</td>
+<td>70</td>
+<td>40</td>
+<td>19</td>
+<td>0.583333</td>
+</tr>
+</tbody>
+</table></div>
+<p>一起读三组正确率、内容一致率和各字母的频数。总选同一种态度也可能得到很高的内容一致率；它能否区分受访者，还要看与真人答案的逐条对应。</p>
+
+<div class="pager"><a href="05.html">← 上一课 05</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="06.html">下一课 06 →</a></div>
+</article></main>
+</body></html>

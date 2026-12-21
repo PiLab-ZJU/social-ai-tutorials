@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>05 · LoRA训练 | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/05_LoRA训练.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 05 课</div>
+<h1>LoRA训练</h1>
+<p><strong>本节问题</strong>　固定一条留出题，用 500 条旧答训练之后，模型的选项概率如何改变？</p>
+<p><strong>运行准备</strong>　先完成第 1 课。本节只使用本地权重；500 步训练可能耗时较长。可直接阅读第 06 课的评分结果。重新评分需第 02 和 05B 课的输出。</p>
+
+<p>从本节 notebook 所在目录启动。课堂数据在上一级，生成的结果统一放在“分课结果”中。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+root = Path(&#x27;..&#x27;) if not Path(&#x27;train.csv&#x27;).is_file() else Path(&#x27;.&#x27;)
+out = root / &#x27;分课结果&#x27;
+out.mkdir(exist_ok=True)</code></pre></details>
+<p>读入第 1 课整理的两份记录。固定一位训练中出现过的受访者，追踪其留出的幸福感题。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>train = pd.read_json(out / &#x27;训练记录.json&#x27;, dtype=False)
+test = pd.read_json(out / &#x27;测试输入.json&#x27;, dtype=False)
+case = test.query(&quot;测试类别 == &#x27;同一人 × 新题&#x27; and question_id == &#x27;d3b7&#x27;&quot;).iloc[0]
+print(case.respondent_id, case.question)</code></pre></details>
+<div class="output"><pre>P001 您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+</pre></div>
+<p>本节观察本地 Qwen 的权重和内部数值。第 2、4 课也可以使用 API。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>BACKEND = &#x27;local&#x27;</code></pre></details>
+<p>先安装本课的 AlignSurvey wheel 和本地模型依赖。若当前内核已经导入过旧版 AlignSurvey，安装后重启内核，再从头运行本节。</p>
+
+<details><summary>查看代码 · 04</summary><pre><code>wheel = root.resolve().parents[1] / &quot;alignsurvey/dist/alignsurvey-0.3.0a5-py3-none-any.whl&quot;
+%pip install --no-index &quot;{wheel}&quot;
+if BACKEND == &#x27;local&#x27;:
+    %pip install &quot;torch&gt;=2.2&quot; &quot;transformers&gt;=4.45,&lt;5&quot;</code></pre></details>
+<p><code>LocalModel</code> 从课堂模型目录加载 Qwen。用 PyTorch 查看设备，保留最多 48 个新 token。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>if BACKEND == &#x27;local&#x27;:
+    import torch
+    from alignsurvey import LocalModel
+    device = &#x27;cuda&#x27; if torch.cuda.is_available() else &#x27;mps&#x27; if torch.backends.mps.is_available() else &#x27;cpu&#x27;
+    model_path = str((root / &#x27;model&#x27;).resolve())
+    model = LocalModel(model_path, device=device, max_new_tokens=48)
+    print(&#x27;运行设备&#x27;, device)</code></pre></details>
+<div class="output"><pre>运行设备 mps
+</pre></div>
+<p>合并两个输入字段。后面的图和预测始终使用这一条提示。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>prompt = case.instruction + &#x27;\n\n&#x27; + case.input
+print(prompt)</code></pre></details>
+<div class="output"><pre>这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+A. 很不同意
+B. 不太同意
+C. 比较同意
+D. 非常同意
+E. 不好说
+
+请直接回答“字母. 选项文字”。
+</pre></div>
+<p><strong>哪些权重会变？</strong> 课堂包冻结基座，只在注意力层的 Q、V 投影上添加低秩支路。对输入 x，输出为 Wx + (α/r)B(Ax)。看第一处 Q 投影的尺寸，再算 r=4 时需要学习多少个数。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>rank, alpha = 4, 8
+name, q = next((n, m) for n, m in model.net.named_modules() if n.endswith(&#x27;.q_proj&#x27;))
+width_in, width_out = q.in_features, q.out_features
+print(name, &#x27;冻结的 W 参数数&#x27;, width_in * width_out)
+print(&#x27;A 和 B 的参数数&#x27;, rank * (width_in + width_out), &#x27;缩放&#x27;, alpha / rank)
+del q</code></pre></details>
+<div class="output"><pre>model.layers.0.self_attn.q_proj 冻结的 W 参数数 802816
+A 和 B 的参数数 7168 缩放 2.0
+</pre></div>
+<p><strong>训练前先测量。</strong> <code>generate</code> 只走一步，保留生成设置处理后的分数。<code>first_letters</code> 返回全词表下各选项字母的概率，训练后再用同一函数。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>def first_letters(backend):
+    tok = backend.tokenizer
+    ids = torch.tensor([backend.prefix(prompt)], device=device)
+    with torch.inference_mode():
+        step = backend.net.generate(ids, attention_mask=torch.ones_like(ids), max_new_tokens=1,
+            do_sample=False, pad_token_id=tok.eos_token_id, return_dict_in_generate=True, output_scores=True)
+    probs = step.scores[0][0].float().softmax(-1)
+    letters = [label[0] for label in case.options.values()]
+    return pd.Series({x: probs[tok.encode(x, add_special_tokens=False)[0]].item() for x in letters})</code></pre></details>
+<p>保存基础模型的答案与概率，释放内存给训练。<code>generate</code> 返回完整文字，概率测量只取第一步。</p>
+
+<details><summary>查看代码 · 09</summary><pre><code>import gc
+before = first_letters(model)
+base_reply = model.generate(prompt)
+print(&#x27;训练前&#x27;, repr(base_reply))
+del model
+gc.collect()</code></pre></details>
+<div class="output"><pre>训练前 &#x27;D. 非常同意&#x27;
+</pre></div>
+<div class="output"><pre>0</pre></div>
+<p>每条旧答用 <code>prompt</code> 和 <code>target</code> 交给微调接口。训练损失只计算真人答案和结束标记。留出的幸福感题不进入训练。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>samples = [{&#x27;prompt&#x27;: row.instruction + &#x27;\n\n&#x27; + row.input, &#x27;target&#x27;: row.output}
+           for row in train.itertuples()]
+print(&#x27;训练条数&#x27;, len(samples))
+print(&#x27;第一条训练目标&#x27;, samples[0][&#x27;target&#x27;])</code></pre></details>
+<div class="output"><pre>训练条数 500
+第一条训练目标 D. 非常公平
+</pre></div>
+<p><code>Trainer.fit</code> 每轮打乱 500 条训练旧答，每 4 条一起计算答案 token 的损失并更新一次 LoRA 权重。固定随机种子，便于复现实验。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>from alignsurvey import Trainer
+from tempfile import mkdtemp
+trainer = Trainer(model_path, rank=rank, alpha=alpha, device=&#x27;cuda&#x27; if device == &#x27;cuda&#x27; else &#x27;cpu&#x27;)
+location = Path(mkdtemp(prefix=&#x27;lora-&#x27;, dir=out)) / &#x27;adapter&#x27;
+adapter = trainer.fit(samples, location, epochs=1, batch_size=4, shuffle=True,
+                      lr=0.0003, seed=42)
+print(adapter)</code></pre></details>
+<div class="output"><pre>../分课结果/lora-y1hc5r1a/adapter
+</pre></div>
+<p>一轮共 125 次更新。浅线表示一个批次的答案 token 平均损失，深线是最近 10 次更新的移动平均。</p>
+
+<details><summary>查看代码 · 12</summary><pre><code>import matplotlib.pyplot as plt
+info = json.loads((adapter / &#x27;adapter.json&#x27;).read_text())
+loss = pd.Series(info[&#x27;loss&#x27;], index=range(1, len(info[&#x27;loss&#x27;]) + 1))
+ax = loss.plot(alpha=0.35, label=&#x27;One batch&#x27;, figsize=(7, 2.6))
+loss.rolling(10, min_periods=1).mean().plot(ax=ax, label=&#x27;10-step mean&#x27;)
+ax.set(xlabel=&#x27;Optimizer update&#x27;, ylabel=&#x27;Answer-token loss&#x27;)
+ax.legend()
+plt.show()</code></pre></details>
+<div class="output"><img loading="lazy" src="05-12-0.png" alt="课堂实验输出图"></div>
+<p><strong>训练究竟改了哪些数？</strong> <code>LocalModel(adapter=...)</code> 载入实际学到的支路。图中展示第一处 Q 投影的权重增量左上角 12 × 12 区域。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>model = LocalModel(model_path, device=device, adapter=adapter, max_new_tokens=48)
+proj = model.net.get_submodule(name)
+A = proj.a.weight.detach().float().cpu()[:, :12]
+B = proj.b.weight.detach().float().cpu()[:12, :]
+delta = (alpha / rank) * (B @ A)
+print(&#x27;完整 A、B 形状&#x27;, tuple(proj.a.weight.shape), tuple(proj.b.weight.shape))
+plt.imshow(delta, cmap=&#x27;RdBu_r&#x27;, vmin=-delta.abs().max(), vmax=delta.abs().max())
+plt.title(&#x27;Learned change in W&#x27;)
+plt.colorbar()
+plt.show()</code></pre></details>
+<div class="output"><pre>完整 A、B 形状 (4, 896) (896, 4)
+</pre></div>
+<div class="output"><img loading="lazy" src="05-13-1.png" alt="课堂实验输出图"></div>
+<p>保持受访者、题目和提示完全相同。比较微调前后以各选项字母开头的概率，再阅读完整回答。</p>
+
+<details><summary>查看代码 · 14</summary><pre><code>after = first_letters(model)
+comparison = pd.DataFrame({&#x27;Base&#x27;: before, &#x27;LoRA&#x27;: after})
+comparison.plot.bar(ylabel=&#x27;First-token probability&#x27;, rot=0)
+plt.show()
+print(&#x27;基础模型&#x27;, base_reply)
+print(&#x27;LoRA&#x27;, model.generate(prompt))</code></pre></details>
+<div class="output"><img loading="lazy" src="05-14-1.png" alt="课堂实验输出图"></div>
+<div class="output"><pre>基础模型 D. 非常同意
+</pre></div>
+<div class="output"><pre>LoRA C. 比较同意
+</pre></div>
+<p><strong>读结果</strong>　训练损失下降、留出题的概率改变、真人答案被预测正确，是三个需要分别检验的结果。</p>
+
+<p>为每条预测保留匿名 ID、题号和模型原文。用这两个 ID 就能在评分时找到对应的真人回答。</p>
+
+<details><summary>查看代码 · 15</summary><pre><code>def result_row(row, method, raw):
+    return {&#x27;受访者ID&#x27;: row.respondent_id, &#x27;题号&#x27;: row.question_id,
+            &#x27;方法&#x27;: method, &#x27;模型&#x27;: model.name, &#x27;原文&#x27;: raw}</code></pre></details>
+<p><strong>整组比较。</strong> 用适配器对原来的三个测试组作答，将 120 条原文存入与第 4 课本地预测相同的目录。</p>
+
+<details><summary>查看代码 · 16</summary><pre><code>folder = out / &#x27;local&#x27;
+folder.mkdir(exist_ok=True)
+results = []
+for row in test.itertuples(index=False):
+    raw = model.generate(row.instruction + &#x27;\n\n&#x27; + row.input)
+    results.append(result_row(row, &#x27;LoRA&#x27;, raw))
+pd.DataFrame(results).to_csv(folder / &#x27;LoRA.csv&#x27;, index=False)</code></pre></details>
+<div class="pager"><a href="04.html">← 上一课 04</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="05B.html">下一课 05B →</a></div>
+</article></main>
+</body></html>

@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>06 · 三组评分：换序试卷上的 Zero-shot 与 LoRA | Social AI Tutorials</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<header><nav aria-label="课程导航">
+<a class="brand" href="../index.html">Pi<em>Lab</em><span>Tutorials</span></a>
+<a href="../social-survey-simulation.html#lessons">课程目录</a>
+<a href="https://github.com/PiLab-ZJU/social-ai-tutorials/blob/main/social-survey-simulation/workshop_llm_simulation/20261128workshop/CSS2021公平感课堂/500训练_120测试/课堂实验_分课版/06_三组评分.ipynb">源码 ↗</a>
+</nav></header>
+<main><article class="lesson">
+<div class="intro english">社会调查模拟　/　第 06 课</div>
+<h1>三组评分：换序试卷上的 Zero-shot 与 LoRA</h1>
+<p><strong>本节问题</strong>　面对完全相同的人、题目和选项排列，本地 Qwen 直接作答与换序训练后的 LoRA，各能答对多少？</p>
+<p>使用第 02 课保存的本地 Zero-shot 原文和第 05B 课保存的 LoRA 原文。本节只读预测并评分。</p>
+
+<p>选择最近一次新版 05B 的评分明细。实验目录前缀为“标签内容双随机”，每条记录保留模型当时看到的标签和显示顺序。</p>
+
+<details><summary>查看代码 · 01</summary><pre><code>from pathlib import Path
+import json
+import pandas as pd
+
+root = Path(&#x27;.&#x27;) if Path(&#x27;test.csv&#x27;).is_file() else Path(&#x27;..&#x27;)
+out = root / &#x27;分课结果&#x27;
+files = list(out.glob(&#x27;标签内容双随机-*/评分明细.csv&#x27;))
+if not files:
+    raise FileNotFoundError(&#x27;请先运行新版 05B，生成标签内容双随机试卷和预测。&#x27;)
+source = max(files, key=lambda f: f.stat().st_mtime)
+print(source.parent.name)</code></pre></details>
+<div class="output"><pre>标签内容双随机-9qdqo6o5
+</pre></div>
+<p>读入 05B 的换序 LoRA 原文。每条记录自带一份选项映射；它决定了本题里每个字母对应的含义。</p>
+
+<details><summary>查看代码 · 02</summary><pre><code>keys = [&#x27;受访者ID&#x27;, &#x27;题号&#x27;]
+records = pd.read_csv(source, dtype=str, keep_default_na=False)
+lora = records.query(&quot;训练 == &#x27;换序训练&#x27; and 测试 == &#x27;换序&#x27;&quot;).copy()
+lora = lora.set_index(keys, verify_integrity=True)
+print(&#x27;LoRA 预测条数&#x27;, len(lora))</code></pre></details>
+<div class="output"><pre>LoRA 预测条数 120
+</pre></div>
+<p>读入第 01 课的无答案测试输入。沿用 05B 的提示拼法，将问卷中的选项列表替换为该条记录实际使用的排列。</p>
+
+<details><summary>查看代码 · 03</summary><pre><code>def make_prompt(row, options):
+    original = &#x27;\n&#x27; + &#x27;\n&#x27;.join(row[&#x27;options&#x27;].values()) + &#x27;\n&#x27;
+    before, after = row[&#x27;input&#x27;].split(original)
+    body = before + &#x27;\n&#x27; + &#x27;\n&#x27;.join(options.values()) + &#x27;\n&#x27; + after
+    return row[&#x27;instruction&#x27;] + &#x27;\n\n&#x27; + body</code></pre></details>
+<details><summary>查看代码 · 04</summary><pre><code>test = json.loads((out / &#x27;测试输入.json&#x27;).read_text(encoding=&#x27;utf-8&#x27;))
+prompts = []
+for row in test:
+    key = row[&#x27;respondent_id&#x27;], row[&#x27;question_id&#x27;]
+    options = json.loads(lora.at[key, &#x27;选项映射&#x27;])
+    prompts.append((*key, make_prompt(row, options)))
+exam = pd.DataFrame(prompts, columns=[*keys, &#x27;prompt&#x27;])
+print(exam.iloc[0][&#x27;prompt&#x27;])</code></pre></details>
+<div class="output"><pre>这是 2021 年的一项社会调查。请以这位受访者的身份回答问题。
+
+您的个人背景
+性别：女
+年龄：27
+教育程度：初中
+婚姻状况：初婚有配偶
+家庭人口数：3
+居住社区类型：农村
+城乡属性：城镇地区
+户口性质：农业户口
+目前工作情况：有工作
+调查大区：西南
+
+调查问题
+您在多大程度上同意这句话：“总的来说，我是一个幸福的人”？
+A. 非常同意
+D. 不太同意
+E. 不好说
+C. 很不同意
+B. 比较同意
+
+请直接回答“字母. 选项文字”。
+</pre></div>
+<p>读取第 02 课的固定基线，逐条核对本次 LoRA 试卷的受访者、题号和完整提示。若试卷改变，可在第 02 课用本地模式补齐对应预测。</p>
+
+<details><summary>查看代码 · 05</summary><pre><code>cache = out / &#x27;Zero-shot基线&#x27; / &#x27;本地Qwen_双随机试卷.csv&#x27;
+if not cache.exists():
+    raise FileNotFoundError(&#x27;请先在第 02 课用本地 Qwen 保存换序基线。&#x27;)
+saved = pd.read_csv(cache, dtype=str, keep_default_na=False)
+baseline = exam.merge(saved, on=[*keys, &#x27;prompt&#x27;], how=&#x27;left&#x27;, validate=&#x27;one_to_one&#x27;)
+if baseline[&#x27;原文&#x27;].isna().any():
+    raise ValueError(&#x27;基线与本次试卷不完全匹配，请核对 02 与 05B 的测试种子和输入。&#x27;)
+print(&#x27;已匹配 Zero-shot 回答&#x27;, len(baseline))</code></pre></details>
+<div class="output"><pre>已匹配 Zero-shot 回答 120
+</pre></div>
+<p>按人题键配对。两种方法共享相同的试卷信息与真人编码，分别保留各自的回答原文。</p>
+
+<details><summary>查看代码 · 06</summary><pre><code>paired = baseline[keys + [&#x27;原文&#x27;]].merge(lora.reset_index(), on=keys, validate=&#x27;one_to_one&#x27;,
+                                        suffixes=(&#x27;_Zero-shot&#x27;, &#x27;_LoRA&#x27;))
+info = keys + [&#x27;测试&#x27;, &#x27;测试类别&#x27;, &#x27;选项映射&#x27;, &#x27;真人编码&#x27;]
+detail = paired.melt(id_vars=info, value_vars=[&#x27;原文_Zero-shot&#x27;, &#x27;原文_LoRA&#x27;],
+                     var_name=&#x27;方法&#x27;, value_name=&#x27;原文&#x27;)
+detail[&#x27;方法&#x27;] = detail[&#x27;方法&#x27;].str.replace(&#x27;原文_&#x27;, &#x27;&#x27;, regex=False)</code></pre></details>
+<p>同一题的字母随记录变化。先为每次展示建立对照表，再把回答还原成问卷编码。</p>
+
+<details><summary>查看代码 · 07</summary><pre><code>def aliases(options):
+    lookup = {}
+    for code, option in options.items():
+        letter, text = option.split(&#x27;. &#x27;, 1)
+        for key in (code, option, letter, text):
+            lookup[key] = code
+    return lookup</code></pre></details>
+<p><code>Question.parse</code> 按 05B 的规则读取选项或 JSON。两种方法共用同一个解析函数。</p>
+
+<details><summary>查看代码 · 08</summary><pre><code>import re
+from alignsurvey import Question
+
+def decode(raw, options):
+    text = re.sub(r&#x27;^\s*```(?:json)?\s*(.*?)\s*```\s*$&#x27;, r&#x27;\1&#x27;, raw, flags=re.I | re.S).strip()
+    lookup = aliases(options)
+    status, value = Question(&#x27;score&#x27;, &#x27;选择&#x27;, lookup).parse(text)
+    if status == &#x27;valid&#x27;:
+        extra = json.loads(text) if text.startswith(&#x27;{&#x27;) else {}
+        if all(lookup.get(str(extra[k]).strip()) == lookup[value] for k in (&#x27;code&#x27;,&#x27;option_code&#x27;) if k in extra):
+            return lookup[value]</code></pre></details>
+<details><summary>查看代码 · 09</summary><pre><code>maps = detail[&#x27;选项映射&#x27;].map(json.loads)
+detail[&#x27;预测编码&#x27;] = [decode(raw, options) for raw, options in zip(detail[&#x27;原文&#x27;], maps)]
+case = detail.query(&quot;受访者ID == &#x27;P001&#x27; and 题号 == &#x27;d3b7&#x27;&quot;)
+display(case[[&#x27;方法&#x27;, &#x27;原文&#x27;, &#x27;预测编码&#x27;, &#x27;真人编码&#x27;]])</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>方法</th>
+<th>原文</th>
+<th>预测编码</th>
+<th>真人编码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>0</th>
+<td>Zero-shot</td>
+<td>D. 不太同意</td>
+<td>2</td>
+<td>2</td>
+</tr>
+<tr>
+<th>120</th>
+<td>LoRA</td>
+<td>B. 比较同意</td>
+<td>3</td>
+<td>2</td>
+</tr>
+</tbody>
+</table></div>
+<p>每组有 40 条人题记录。预测编码为空表示回答无法识别，全组正确率仍以全部 40 条作分母。</p>
+
+<details><summary>查看代码 · 10</summary><pre><code>detail[&#x27;可识别&#x27;] = detail[&#x27;预测编码&#x27;].notna()
+detail[&#x27;正确&#x27;] = detail[&#x27;可识别&#x27;] &amp; detail[&#x27;预测编码&#x27;].eq(detail[&#x27;真人编码&#x27;])
+counts = {&#x27;总数&#x27;: (&#x27;正确&#x27;, &#x27;size&#x27;), &#x27;有效数&#x27;: (&#x27;可识别&#x27;, &#x27;sum&#x27;), &#x27;命中数&#x27;: (&#x27;正确&#x27;, &#x27;sum&#x27;)}
+scores = detail.groupby([&#x27;方法&#x27;, &#x27;测试类别&#x27;]).agg(**counts)
+scores[&#x27;全组正确率&#x27;] = scores[&#x27;命中数&#x27;] / scores[&#x27;总数&#x27;]
+scores[&#x27;有效回答正确率&#x27;] = scores[&#x27;命中数&#x27;] / scores[&#x27;有效数&#x27;].replace(0, float(&#x27;nan&#x27;))
+display(scores.style.format({&#x27;全组正确率&#x27;: &#x27;{:.1%}&#x27;, &#x27;有效回答正确率&#x27;: &#x27;{:.1%}&#x27;}, na_rep=&#x27;—&#x27;))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th> </th>
+<th> </th>
+<th>总数</th>
+<th>有效数</th>
+<th>命中数</th>
+<th>全组正确率</th>
+<th>有效回答正确率</th>
+</tr>
+<tr>
+<th>方法</th>
+<th>测试类别</th>
+<th> </th>
+<th> </th>
+<th> </th>
+<th> </th>
+<th> </th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th rowspan="3">LoRA</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>13</td>
+<td>32.5%</td>
+<td>32.5%</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>15</td>
+<td>37.5%</td>
+<td>37.5%</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>17</td>
+<td>42.5%</td>
+<td>42.5%</td>
+</tr>
+<tr>
+<th rowspan="3">Zero-shot</th>
+<th>同一人 × 新题</th>
+<td>40</td>
+<td>40</td>
+<td>11</td>
+<td>27.5%</td>
+<td>27.5%</td>
+</tr>
+<tr>
+<th>新人 × 新题</th>
+<td>40</td>
+<td>38</td>
+<td>10</td>
+<td>25.0%</td>
+<td>26.3%</td>
+</tr>
+<tr>
+<th>新人 × 旧题</th>
+<td>40</td>
+<td>40</td>
+<td>7</td>
+<td>17.5%</td>
+<td>17.5%</td>
+</tr>
+</tbody>
+</table></div>
+<p>合并三组，比较基础模型与换序 LoRA 在整份试卷上的正确率。</p>
+
+<details><summary>查看代码 · 11</summary><pre><code>total = detail.groupby(&#x27;方法&#x27;).agg(**counts)
+total[&#x27;正确率&#x27;] = total[&#x27;命中数&#x27;] / total[&#x27;总数&#x27;]
+display(total.style.format({&#x27;正确率&#x27;: &#x27;{:.1%}&#x27;}))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th> </th>
+<th>总数</th>
+<th>有效数</th>
+<th>命中数</th>
+<th>正确率</th>
+</tr>
+<tr>
+<th>方法</th>
+<th> </th>
+<th> </th>
+<th> </th>
+<th> </th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th>LoRA</th>
+<td>120</td>
+<td>120</td>
+<td>45</td>
+<td>37.5%</td>
+</tr>
+<tr>
+<th>Zero-shot</th>
+<td>120</td>
+<td>118</td>
+<td>28</td>
+<td>23.3%</td>
+</tr>
+</tbody>
+</table></div>
+<p>每组画两根柱，对应基础 Qwen 的 Zero-shot 和换序 LoRA。三组依次为同一人新题、新人旧题、新人新题。</p>
+
+<details><summary>查看代码 · 12</summary><pre><code>import matplotlib.pyplot as plt
+order = [&#x27;同一人 × 新题&#x27;, &#x27;新人 × 旧题&#x27;, &#x27;新人 × 新题&#x27;]
+chart = scores[&#x27;全组正确率&#x27;].unstack(&#x27;方法&#x27;).loc[order, [&#x27;Zero-shot&#x27;, &#x27;LoRA&#x27;]]
+chart.index = [&#x27;Seen / new&#x27;, &#x27;New / seen&#x27;, &#x27;New / new&#x27;]
+chart.plot.bar(ylim=(0, 1), rot=0, xlabel=&#x27;Respondent / question&#x27;, ylabel=&#x27;Accuracy&#x27;)
+plt.tight_layout()
+plt.show()</code></pre></details>
+<div class="output"><div class="scores"><strong>同一人 × 新题</strong><div>Zero-shot<span><i style="width:27.5%"></i></span>27.5%</div><div>LoRA<span><i style="width:32.5%"></i></span>32.5%</div><strong>新人 × 旧题</strong><div>Zero-shot<span><i style="width:17.5%"></i></span>17.5%</div><div>LoRA<span><i style="width:42.5%"></i></span>42.5%</div><strong>新人 × 新题</strong><div>Zero-shot<span><i style="width:25.0%"></i></span>25.0%</div><div>LoRA<span><i style="width:37.5%"></i></span>37.5%</div></div></div>
+<p>在幸福感题上，对照真人选择与模型选择。横纵轴都用选项的含义；同一种态度即使换了字母，也会被计入同一列。</p>
+
+<details><summary>查看代码 · 13</summary><pre><code>focus = detail.loc[detail[&#x27;题号&#x27;].eq(&#x27;d3b7&#x27;)].copy()
+mapping = json.loads(focus.iloc[0][&#x27;选项映射&#x27;])
+labels = {code: item.split(&#x27;. &#x27;, 1)[1] for code, item in mapping.items()}
+focus[&#x27;真人选择&#x27;] = focus[&#x27;真人编码&#x27;].map(labels)
+focus[&#x27;模型选择&#x27;] = focus[&#x27;预测编码&#x27;].map(labels).fillna(&#x27;未识别&#x27;)
+display(pd.crosstab([focus[&#x27;方法&#x27;], focus[&#x27;真人选择&#x27;]], focus[&#x27;模型选择&#x27;]))</code></pre></details>
+<div class="output"><table>
+<thead>
+<tr>
+<th></th>
+<th>模型选择</th>
+<th>不太同意</th>
+<th>不好说</th>
+<th>很不同意</th>
+<th>未识别</th>
+<th>比较同意</th>
+<th>非常同意</th>
+</tr>
+<tr>
+<th>方法</th>
+<th>真人选择</th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th rowspan="3">LoRA</th>
+<th>不太同意</th>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>2</td>
+<td>0</td>
+</tr>
+<tr>
+<th>比较同意</th>
+<td>6</td>
+<td>2</td>
+<td>0</td>
+<td>0</td>
+<td>13</td>
+<td>0</td>
+</tr>
+<tr>
+<th>非常同意</th>
+<td>4</td>
+<td>0</td>
+<td>1</td>
+<td>0</td>
+<td>10</td>
+<td>2</td>
+</tr>
+<tr>
+<th rowspan="3">Zero-shot</th>
+<th>不太同意</th>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+<td>0</td>
+</tr>
+<tr>
+<th>比较同意</th>
+<td>4</td>
+<td>6</td>
+<td>3</td>
+<td>0</td>
+<td>4</td>
+<td>4</td>
+</tr>
+<tr>
+<th>非常同意</th>
+<td>1</td>
+<td>4</td>
+<td>3</td>
+<td>1</td>
+<td>4</td>
+<td>4</td>
+</tr>
+</tbody>
+</table></div>
+<p>保存本次 Zero-shot 与 LoRA 的对照结果，文件名标明试卷和比较方法。</p>
+
+<details><summary>查看代码 · 14</summary><pre><code>detail.to_csv(source.parent / &#x27;06_换序试卷_Zero-shot与LoRA_评分明细.csv&#x27;, index=False)
+scores.to_csv(source.parent / &#x27;06_换序试卷_Zero-shot与LoRA_三组评分.csv&#x27;)
+print(source.parent.resolve())</code></pre></details>
+<div class="pager"><a href="05B.html">← 上一课 05B</a><a href="../social-survey-simulation.html#lessons">全部课程</a><a href="07.html">下一课 07 →</a></div>
+</article></main>
+</body></html>
