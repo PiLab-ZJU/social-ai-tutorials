@@ -9,7 +9,7 @@
 使用大语言模型模拟社会调查回答，并与真实调查数据进行比较。
 
 - [本仓库目录](./social-survey-simulation/)
-- [教程仓库](https://github.com/cxlin123/workshop_llm_simulation)
+- [工作坊代码与数据](./social-survey-simulation/workshop_llm_simulation/20261128workshop/)
 
 ### 2. AI for Social Science
 
